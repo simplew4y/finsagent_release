@@ -1,7 +1,12 @@
 import json
 import logging
-from typing import TypedDict, List, Dict, Any
+from typing import TypedDict, List, Dict, Any, Annotated
 from datetime import datetime
+from operator import add
+
+# LangGraph imports
+from langgraph.graph import StateGraph, END
+from langchain_core.messages import HumanMessage
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +25,7 @@ class AgentState(TypedDict):
     query_time: str                          # 查询时间（YYYY-MM-DD）
 
     # ===== Retrieval 阶段 =====
-    retrieved_docs: List[str]                # 检索到的文档
+    retrieved_docs: Annotated[List[str], add]  # 检索到的文档（支持累加）
     rag_context: str                         # 格式化后的 RAG 上下文
 
     # ===== Tool Execution 阶段 =====
@@ -38,7 +43,7 @@ class AgentState(TypedDict):
     max_iterations: int                      # 最大迭代次数（默认 3）
 
 
-def planning_node(state: AgentState) -> Dict[str, Any]:
+async def planning_node(state: AgentState) -> Dict[str, Any]:
     """
     问题分解节点
     复用原有的 if_query_rag 逻辑
@@ -65,7 +70,7 @@ def planning_node(state: AgentState) -> Dict[str, Any]:
     }
 
 
-def retrieval_node(state: AgentState) -> Dict[str, Any]:
+async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     """
     检索节点
     支持初次检索和补充检索
@@ -114,7 +119,7 @@ def retrieval_node(state: AgentState) -> Dict[str, Any]:
     }
 
 
-def tool_execution_node(state: AgentState) -> Dict[str, Any]:
+async def tool_execution_node(state: AgentState) -> Dict[str, Any]:
     """
     工具调用节点
     复用原有的 process_tool_calls 逻辑
@@ -130,7 +135,7 @@ def tool_execution_node(state: AgentState) -> Dict[str, Any]:
     return {"tool_results": tool_results}
 
 
-def synthesis_node(state: AgentState) -> Dict[str, Any]:
+async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     """
     答案生成节点
     复用原有的 chat_async 逻辑
@@ -166,7 +171,7 @@ def synthesis_node(state: AgentState) -> Dict[str, Any]:
     return {"final_answer": answer}
 
 
-def validation_node(state: AgentState) -> Dict[str, Any]:
+async def validation_node(state: AgentState) -> Dict[str, Any]:
     """
     答案验证节点
     判断答案完整性并识别缺失信息
@@ -240,66 +245,13 @@ def validation_node(state: AgentState) -> Dict[str, Any]:
         }
 
 
-class SimpleWorkflow:
-    """简化的工作流实现，模拟LangGraph的功能"""
-
-    def __init__(self):
-        self.nodes = {}
-        self.edges = {}
-        self.conditional_edges = {}
-        self.entry_point = None
-
-    def add_node(self, name: str, func):
-        self.nodes[name] = func
-
-    def add_edge(self, from_node: str, to_node: str):
-        if from_node not in self.edges:
-            self.edges[from_node] = []
-        self.edges[from_node].append(to_node)
-
-    def add_conditional_edges(self, from_node: str, condition_func, mapping: Dict[str, str]):
-        self.conditional_edges[from_node] = (condition_func, mapping)
-
-    def set_entry_point(self, node: str):
-        self.entry_point = node
-
-    def run(self, initial_state: AgentState) -> AgentState:
-        """执行工作流"""
-        current_node = self.entry_point
-        state = initial_state.copy()
-
-        while current_node and current_node != "END":
-            logger.info(f"执行节点: {current_node}")
-
-            # 执行当前节点
-            if current_node in self.nodes:
-                result = self.nodes[current_node](state)
-                state.update(result)
-
-            # 确定下一个节点
-            next_node = None
-
-            # 检查是否有条件边
-            if current_node in self.conditional_edges:
-                condition_func, mapping = self.conditional_edges[current_node]
-                condition_result = condition_func(state)
-                next_node = mapping.get(condition_result)
-            # 检查是否有固定边
-            elif current_node in self.edges:
-                next_node = self.edges[current_node][0]  # 取第一个边
-
-            current_node = next_node
-
-        return state
-
-
-def build_agentic_rag_workflow() -> SimpleWorkflow:
+def build_agentic_rag_workflow() -> StateGraph:
     """
     构建 Agentic RAG 工作流
     """
 
-    # 创建工作流
-    workflow = SimpleWorkflow()
+    # 创建状态图
+    workflow = StateGraph(AgentState)
 
     # ===== 添加节点 =====
     workflow.add_node("planning", planning_node)
@@ -355,14 +307,17 @@ def build_agentic_rag_workflow() -> SimpleWorkflow:
         should_continue,
         {
             "retrieval": "retrieval",
-            "end": "END"
+            "end": END
         }
     )
 
-    return workflow
+    # ===== 编译图 =====
+    app = workflow.compile()
+
+    return app
 
 
-def answer_with_agentic_rag(
+async def answer_with_agentic_rag(
     chat_manager,
     rag_manager,
     user_query: str
@@ -407,7 +362,7 @@ def answer_with_agentic_rag(
 
     # 执行工作流
     try:
-        final_state = workflow.run(initial_state)
+        final_state = await workflow.ainvoke(initial_state)
 
         # 更新 QA 历史
         chat_manager.add_to_qa_history(

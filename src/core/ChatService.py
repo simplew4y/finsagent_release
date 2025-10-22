@@ -623,12 +623,18 @@ class ChatService:
         self.cleanup_old_sessions()
 
         try:
-            # 调用 Agentic RAG
-            answer = answer_with_agentic_rag(
-                chat_manager=chat_manager,
-                rag_manager=self.rag_manager,
-                user_query=question
-            )
+            # 调用 Agentic RAG（现在是异步的）
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                answer = loop.run_until_complete(answer_with_agentic_rag(
+                    chat_manager=chat_manager,
+                    rag_manager=self.rag_manager,
+                    user_query=question
+                ))
+            finally:
+                loop.close()
 
             logger.info(f"Agentic RAG 最终答案: {answer}")
 
