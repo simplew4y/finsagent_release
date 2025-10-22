@@ -2,7 +2,7 @@ from datetime import datetime
 
 def get_if_query_rag_prompt(question, qa_history):
     nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    year = 2024
+    year = 2025
     return f"""
     You are a smart assistant designed to categorize and rewrite questions. Your task contains 3 steps:
 
@@ -75,12 +75,6 @@ Line 3: "YES" or "NO" - indicate whether the question requires information from 
 
 Please strictly adhere to this 3-line format with no additional text, explanations, or commentary.
     """
-    # Respond in the following json format:
-    # {{
-    #     "need_rag": True or False (if the question requires the dataset),
-    #     "mult_question": True or False (if the input includes multiple questions),
-    #     "rewritten": List[str] (rewritten questions)
-    # }}
 
 def get_sys_prompt():
     nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -16,6 +16,7 @@ from FlagEmbedding import FlagLLMReranker
 
 from core.ChatSessionManager import ChatManager
 from core.RAGManager import RAGManager
+from core.AgenticRAG import answer_with_agentic_rag
 from utils.profiler import profiler
 from utils.frequentQA import QuestionSimilarityFinder
 from utils.QARetriever import QAChromaLoader
@@ -254,7 +255,7 @@ class ChatService:
         user_input = question
         qa_history = chat_manager.get_qa_history()
         rewrite_start_time = time.perf_counter()
-        rewritten = chat_manager.if_query_rag(user_input, qa_history)
+        rewritten = chat_manager.if_query_rag_and_rewrite(user_input, qa_history)
         rewrite_end_time = time.perf_counter()
         logger.info("The time for rewrite: {:.2f}".format(rewrite_end_time-rewrite_start_time))
 
@@ -341,7 +342,7 @@ class ChatService:
         lang = '中文' if bool(re.search(r'[\u4e00-\u9fff]', question)) else 'English'
         qa_history = chat_manager.get_qa_history()
         rewrite_start_time = time.perf_counter()
-        rewrittens = chat_manager.if_query_rag(question, qa_history)
+        rewrittens = chat_manager.if_query_rag_and_rewrite(question, qa_history)
         rewrite_end_time = time.perf_counter()
         logger.info("The time for rewrite: {:.2f}".format(rewrite_end_time-rewrite_start_time))
         
@@ -456,7 +457,7 @@ class ChatService:
         chat_manager = self.get_or_create_chat_manager(session_id)
         lang = '中文' if bool(re.search(r'[\u4e00-\u9fff]', question)) else 'English'
         qa_history = chat_manager.get_qa_history()
-        rewrittens = chat_manager.if_query_rag(question, qa_history)
+        rewrittens = chat_manager.if_query_rag_and_rewrite(question, qa_history)
 
         chat_manager.reset_rag_info()
         answer = ""
@@ -611,3 +612,29 @@ class ChatService:
             chat_manager.summary_event.wait(timeout=10)
 
         return  None, chat_manager.need_rag
+
+    def generate_response_agentic(self, question: str, session_id: str):
+        """
+        使用 Agentic RAG 生成响应
+        """
+        chat_manager = self.get_or_create_chat_manager(session_id)
+
+        # 清理旧会话
+        self.cleanup_old_sessions()
+
+        try:
+            # 调用 Agentic RAG
+            answer = answer_with_agentic_rag(
+                chat_manager=chat_manager,
+                rag_manager=self.rag_manager,
+                user_query=question
+            )
+
+            logger.info(f"Agentic RAG 最终答案: {answer}")
+
+            return answer, "", chat_manager.rag_info, [question], [], [], chat_manager.get_qa_history()
+
+        except Exception as e:
+            logger.error(f"Agentic RAG 执行失败: {str(e)}")
+            # 如果失败，回退到普通的异步方法
+            return self.generate_response_async(question, session_id)

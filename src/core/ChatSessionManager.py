@@ -125,7 +125,10 @@ class ChatManager:
         return self.history_summary
         
     @profiler.profile_function(name="rewrite")
-    def if_query_rag(self, question, qa_history, max_retry=3):
+    def if_query_rag_and_rewrite(self, question, qa_history, max_retry=3):
+        """
+        Determine if the question requires RAG and rewrite if necessary.
+        """
         logger.info(f"Original question: {question}")
         for _ in range(max_retry):
             try:
@@ -138,7 +141,6 @@ class ChatManager:
                     temperature=0,
                     top_p=0.8,
                     stream=False,
-                    # extra_body={"guided_json": IfQueryRagResp.model_json_schema()}
                 )
 
                 try:
@@ -155,13 +157,6 @@ class ChatManager:
 
                 assert isinstance(self.rewrittens, list), "Rewritten question must be a list"
                 break
-
-                # data = IfQueryRagResp.model_validate_json(completion.choices[0].message.content)
-                # print(data)
-                # self.need_rag = data.need_rag
-                # self.mult_question = data.mult_question
-                # rewritten = data.rewritten
-                # break
                 
             except Exception as e:
                 logger.warning(f"Error in if_query_rag: {str(e)}. Retry...")
@@ -173,61 +168,6 @@ class ChatManager:
         logger.info(f"Rewritten question: {self.rewrittens}")
         logger.info(f"Query Time: {self.query_time}")
         logger.info(f"Need RAG: {self.need_rag}")
-        return self.rewrittens
-    
-    def if_query_rag_financebench(self, question, qa_history, max_retry=1):
-        prompt_template = """
-        You are a smart assistant designed to categorize and rewrite questions. Your task contains 2 steps:
-
-        1. **Determine if the user's question includes more than one subquestions**:
-            - If the input contains more than one distinct question, respond with True.
-            Split user's question into individual sub-questions and do step 2 for each individual sub-questions.
-            The output for step 2 in this case should be a string list that contains all sub-questions after rewriting.
-
-            - If the input contains only one question, respond with False.
-            Go to step 2 and rewrite the question.
-            The output for step 2 in this case should just be a string list with 1 element (the rewritten question).
-
-        2. **Rewrite the question according to the Q&A history**:
-            - Rewritten question is in English.
-            - If related to previous interactions, it should be rewritten to incorporate the relevant context.
-
-        Here is the Q&A history:
-        {qa_history}
-
-        Question: {question}
-
-        Respond in the following json format:
-        {{
-            "mult_question": True or False (if the input includes multiple questions),
-            "rewritten": List[str] (rewritten questions)
-        }}
-        """
-        
-        logger.info(f"Original question: {question}")
-        for _ in range(max_retry):
-            try:
-                completion = self.llm.chat.completions.create(
-                    model=self.model_name,
-                    messages=[
-                        {"role": "system", "content": prompt_template.format(qa_history=qa_history, question=question)},
-                        {"role": "user", "content": question}
-                    ],
-                    temperature=0,
-                    top_p=0.8,
-                    stream=False,
-                    extra_body={"guided_json": IfQueryRagResp.model_json_schema()}
-                )
-                data = IfQueryRagResp.model_validate_json(completion.choices[0].message.content)
-                self.need_rag = True
-                self.rewrittens = data.rewritten
-                break
-                
-            except Exception as e:
-                logger.warning(f"Error in if_query_rag: {str(e)}")
-                continue
-            
-        logger.info(f"Rewritten question: {self.rewrittens}")
         return self.rewrittens
 
     @profiler.profile_function(name="hyde")
