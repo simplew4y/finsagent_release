@@ -1,0 +1,8 @@
+training/
+
+__pycache__/
+
+config/*
+!config/example.yaml
+
+qa_scripts/
