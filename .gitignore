@@ -6,3 +6,6 @@ config/*
 !config/example.yaml
 
 qa_scripts/
+
+*.log
+*.json

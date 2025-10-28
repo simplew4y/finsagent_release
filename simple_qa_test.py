@@ -12,7 +12,14 @@ import logging
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
 # 设置日志
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logging.basicConfig(
+    level=logging.INFO, 
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('agentic_rag_test.log'),  # 写入文件
+        logging.StreamHandler()  # 同时输出到控制台
+    ]
+)
 logger = logging.getLogger(__name__)
 
 def load_config():
@@ -41,7 +48,7 @@ def simple_qa_test():
         from core.RAGManager import RAGManager
 
         logger.info("正在初始化 RAG Manager...")
-        rag_manager = RAGManager(config)
+        rag_manager = RAGManager(config, collections={'zeekr': 10})
 
         logger.info("正在初始化 Chat Service...")
         chat_service = ChatService(
@@ -51,7 +58,7 @@ def simple_qa_test():
         )
 
         # 测试问题
-        test_question = "2024年第四季度极氪的销量是多少？"
+        test_question = "极氪2023年第2季度和第三季度分别的研发费用"
         session_id = "simple_test_session"
 
         logger.info(f"开始测试问题: {test_question}")
@@ -77,10 +84,7 @@ def simple_qa_test():
         print(f"问题: {test_question}")
         print(f"答案: {answer}")
         print("="*60)
-
-    except ImportError as e:
-        logger.error(f"导入模块失败: {e}")
-        logger.error("请确保所有依赖都已正确安装")
+        
     except Exception as e:
         logger.error(f"测试执行失败: {e}")
         import traceback
