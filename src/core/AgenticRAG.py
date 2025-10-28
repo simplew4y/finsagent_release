@@ -93,9 +93,8 @@ async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     for query in sub_queries:
         logger.info(f"Processing sub-question: {query}")
 
-        # 使用第一个retriever进行检索，不使用HyDe chunks（当前系统已禁用）
         retriever = rag_manager._retrievers[0]
-        retriever_content = retriever.invoke(query, [])
+        retriever_content = retriever.invoke(query)
 
         # 复用原有的rerank逻辑
         from core.ChatService import get_rag_content
