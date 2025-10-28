@@ -169,66 +169,6 @@ class ChatManager:
         logger.info(f"Query Time: {self.query_time}")
         logger.info(f"Need RAG: {self.need_rag}")
         return self.rewrittens
-
-    @profiler.profile_function(name="hyde")
-    def generate_hypo_chunks(self, question: str, max_retry=3) -> List[str]:
-        chunk_list = []
-        for retry in range(max_retry):
-            try:
-                completion = self.llm.chat.completions.create(
-                    model=self.model_name,
-                    messages=[
-                        {"role": "system", "content": prompts.get_hypo_sys_prompt(num_hypo=3)},
-                        {"role": "user", "content": question}
-                    ],
-                    temperature=0,
-                    top_p=0.8,
-                    stream=False,
-                )
-                try:
-                    profiler.add_metric("hyde_tokens", completion.usage.total_tokens)
-                except:
-                    pass
-                hypothetical_context = completion.choices[0].message.content
-                chunk_list = [chunk.strip() for chunk in hypothetical_context.split("ANSWER:")[1:]]
-                break
-            except Exception as e:
-                logger.warning(f"Error while generating hypothetical chunks: {e}")
-        return chunk_list
-
-    async def generate_hypo_chunks_async(self, question: str, max_retry=3):
-        chunk_list = []
-        for attempt in range(max_retry):
-            try:
-                completion = await asyncio.wait_for(
-                    self.async_llm.chat.completions.create(
-                        model=self.model_name,
-                        messages=[
-                            {"role": "system", "content": prompts.get_hypo_sys_prompt(num_hypo=3)},
-                            {"role": "user", "content": question}
-                        ],
-                        temperature=0,
-                        top_p=0.8,
-                        stream=False,
-                    ),
-                    timeout=30  # 30-second timeout
-                )
-                
-                try:
-                    profiler.add_metric("hyde_total_tokens", completion.usage.total_tokens)
-                except:
-                    pass
-                hypothetical_context = completion.choices[0].message.content
-                chunk_list = [chunk.strip() for chunk in hypothetical_context.split("ANSWER:")[1:]]
-                break
-            except asyncio.TimeoutError:
-                logger.warning(f"Request timed out (attempt {attempt+1}/{max_retry})")
-                await asyncio.sleep(0.5)  # Brief pause before retry
-            except Exception as e:
-                logger.warning(f"Error while generating hypothetical chunks: {e}")
-                await asyncio.sleep(0.5)  # Brief pause before retry
-                
-        return chunk_list
     
     def summarize_chat_history(self, chat_history, max_retry=3):
         summary = ""
