@@ -50,8 +50,7 @@ class EnsembleRetriever:
     @profiler.profile_function(name="retrieve")
     def invoke(
         self,
-        input: str,
-        hyde_chunks: list[str],
+        input: str
     ) -> List[Dict]:
         """Get documents with their content"""
 
@@ -61,8 +60,7 @@ class EnsembleRetriever:
 
         if self.faiss_k > 0:
             profiler.start("retrieve_faiss")
-            inputs = [input] + hyde_chunks
-            # inputs = hyde_chunks
+            inputs = [input]
             faiss_ids_list, faiss_scores_list = self.faiss_retriever.invoke(inputs, 2048)
             for inp, faiss_ids, faiss_scores in zip(inputs, faiss_ids_list, faiss_scores_list):
                 effective_ids = {idx: score for idx, score in zip(faiss_ids, faiss_scores)}
