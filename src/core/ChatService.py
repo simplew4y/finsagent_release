@@ -246,96 +246,7 @@ class ChatService:
         except Exception as e:
             # logger.error(f"Error searching for similar questions: {str(e)}")
             logger.error("Error searching for similar questions", exc_info=True)
-            return False, []        
-
-    
-    def generate_response_with_rag(self, question: str, session_id: str, internal_input=None, interrupt_index=None):
-        chat_manager = self.get_or_create_chat_manager(session_id)
-        lang = '中文' if bool(re.search(r'[\u4e00-\u9fff]', question)) else 'English'
-        user_input = question
-        qa_history = chat_manager.get_qa_history()
-        rewrite_start_time = time.perf_counter()
-        rewritten = chat_manager.if_query_rag_and_rewrite(user_input, qa_history)
-        rewrite_end_time = time.perf_counter()
-        logger.info("The time for rewrite: {:.2f}".format(rewrite_end_time-rewrite_start_time))
-
-        # Clear the rag_info of the last question before processing the incoming question
-        chat_manager.reset_rag_info()
-        answer = ""
-        answers = []
-        all_retrieved_content = []
-        hypo_chunks_list = []
-
-        for rewritten_question in rewritten:
-            logger.info(f"Processing sub-question: {rewritten_question}")
-            user_input = rewritten_question
-            rag_context = ""
-            used_time = None
-
-            if chat_manager.need_rag:
-                # log_gpu_usage('rag started')
-                timeinfo_list = []
-                
-                for retriever in self.rag_manager._retrievers:
-                    hypo_chunks = chat_manager.generate_hypo_chunks(rewritten_question)
-                    # hypo_chunks = []
-                    hypo_chunks_list.append(hypo_chunks)
-
-                    retriever_content = retriever.invoke(user_input, hypo_chunks)
-                    all_retrieved_content.append(retriever_content)
-                    rerank_start_time = time.perf_counter()
-                    current_context, timeinfo_list = get_rag_content(chat_manager, retriever_content, rewritten_question, chat_manager.query_time, retriever)
-                    rerank_end_time = time.perf_counter()
-                    logger.info(f"Reranking sub-question {rewritten_question}")
-                    logger.info("The time for rerank: {:.2f}".format(rerank_end_time-rerank_start_time))
-                    # log_gpu_usage('rag finished')
-                    rag_context += current_context + '\n'
-                    logger.info(f'Input Rag Context is: \n {rag_context}')
-
-                # time of chunks in metadata['date_published']
-                used_time = select_most_recent_time(timeinfo_list)
-            response_start_time = time.perf_counter()
-            response = chat_manager.chat_internal(user_input, rag_context, used_time, lang, False, 
-                                                internal_input=internal_input, 
-                                                interrupt_index=interrupt_index)
-            response_end_time = time.perf_counter()
-            logger.info("The time for response: {:.2f}".format(response_end_time - response_start_time))
-
-            answer = response.choices[0].message.content
-            answers.append(answer)
-
-            logger.info(f"Rewritten Sub-Question: {rewritten_question}")
-            logger.info(f"Sub-Question Answer: {answer}")
-
-            # chat_manager.save_chat_history(answer)
-            # history = chat_manager.get_hisotry_summary()
-            # history = "Using Deep seek chat history instead"
-
-        if len(rewritten) > 1:
-            modify_start_time = time.perf_counter()
-            logger.info("Start to merge the answer")
-            answer = chat_manager.modify_answer(answers, question, rewritten, stream=False, lang=lang)
-            modify_end_time = time.perf_counter()
-            logger.info("The time for modify: {:.2f}".format(modify_end_time-modify_start_time))
-            logger.info(f"Final answer: {answer}")
-        else:
-            answer = answers[0]
-        
-        # Update chat logs
-        chat_manager.add_to_qa_history(user_input, answer)
-        chat_manager.all_retrieved_content = all_retrieved_content
-        chat_manager.hypo_chunks = hypo_chunks_list
-        logger.info(f"Current QA History after processing the question '{user_input}': \n {chat_manager.qa_history}")
-        
-        # Start a thread to generate chat summary
-        #summary_thread = threading.Thread(
-        #    target=self.generate_chat_summary,
-        #    args=(session_id,)
-        #)
-        #summary_thread.daemon = True  # do not block application shutdown
-        #summary_thread.start()
-        
-        return answer, rag_context, chat_manager.rag_info, rewritten, chat_manager.hypo_chunks, all_retrieved_content, chat_manager.get_qa_history()
+            return False, []
 
     def generate_response_async(self, question: str, session_id: str, internal_input: str = None, interrupt_index: int = None):
         chat_manager = self.get_or_create_chat_manager(session_id)
@@ -345,32 +256,18 @@ class ChatService:
         rewrittens = chat_manager.if_query_rag_and_rewrite(question, qa_history)
         rewrite_end_time = time.perf_counter()
         logger.info("The time for rewrite: {:.2f}".format(rewrite_end_time-rewrite_start_time))
-        
-
 
         chat_manager.reset_rag_info()
         answer = ""
         all_retrieved_content = []
         chat_tasks = []
-        hypo_chunks_list = []
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
         try:
-            # hyde_tasks = []
-            # profiler.start("hyde_async")
-            # for rewritten in rewrittens:
-            #     if chat_manager.need_rag:
-            #         for retriever in self.rag_manager._retrievers:
-            #             task = loop.create_task(chat_manager.generate_hypo_chunks_async(rewritten))
-            #             hyde_tasks.append(task)
-            # hyde_resps = loop.run_until_complete(asyncio.gather(*hyde_tasks))
-            # profiler.end("hyde_async")
-
             chat_tasks = []
-            hyde_resps = [[] for _ in range(len(rewrittens))]
-            for rewritten, hypo_chunks in zip(rewrittens, hyde_resps):
+            for rewritten in rewrittens:
                 logger.info(f"Searching for similar question: '{rewritten}'")
                 found_matches, qa_pairs_db = self.get_similar_questions_db(rewritten)
                 found_matches, qa_pairs_table = self.get_similar_questions_table(rewritten)
@@ -393,16 +290,12 @@ class ChatService:
     
                 qa_pairs_for_llm = qa_pairs_db + qa_pairs_table
 
-                
-
                 logger.info(f"Found similar questions in database: {qa_pairs_for_llm}")
 
                 if chat_manager.need_rag:
-                    hypo_chunks_list.append(hypo_chunks)
-
                     retriever = self.rag_manager._retrievers[0]
 
-                    retriever_content = retriever.invoke(rewritten, hypo_chunks)
+                    retriever_content = retriever.invoke(rewritten)
                     all_retrieved_content.append(retriever_content)
 
                     rag_context, timeinfo_list = get_rag_content(chat_manager, retriever_content, rewritten, chat_manager.query_time, retriever)
@@ -437,19 +330,10 @@ class ChatService:
         # logger.info(f"Final answer: {final_answer}")
         chat_manager.add_to_qa_history(question, final_answer)
         chat_manager.all_retrieved_content = all_retrieved_content
-        chat_manager.hypo_chunks = hypo_chunks_list
 
         qa_history = chat_manager.qa_history
-
-        # Start a thread to generate chat summary
-        # summary_thread = threading.Thread(
-        #     target=self.generate_chat_summary,
-        #     args=(session_id,)
-        # )
-        # summary_thread.daemon = True  # do not block application shutdown
-        # summary_thread.start()
         
-        return final_answer, "", chat_manager.rag_info, rewrittens, chat_manager.hypo_chunks, all_retrieved_content, qa_history
+        return final_answer, "", chat_manager.rag_info, rewrittens, all_retrieved_content, qa_history
 
     def generate_response_async_stream(self, question: str, session_id: str, internal_input: str = None, interrupt_index: int = None):
         profiler.start("answer_stream")
@@ -462,26 +346,13 @@ class ChatService:
         chat_manager.reset_rag_info()
         answer = ""
         all_retrieved_content = []
-        hypo_chunks_list = []
-            
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
         try:
-            # hyde_tasks = []
-            # profiler.start("hyde_async")
-            # for rewritten in rewrittens:
-            #     if chat_manager.need_rag:
-            #         for retriever in self.rag_manager._retrievers:
-            #             task = loop.create_task(chat_manager.generate_hypo_chunks_async(rewritten))
-            #             hyde_tasks.append(task)
-            # hyde_resps = loop.run_until_complete(asyncio.gather(*hyde_tasks))
-            # profiler.end("hyde_async")
-
             chat_tasks = []
-            hyde_resps = [[] for _ in range(len(rewrittens))]
-            for rewritten, hypo_chunks in zip(rewrittens, hyde_resps):
+            for rewritten in rewrittens:
                 logger.info(f"Searching for similar question: '{rewritten}'")
                 found_matches, qa_pairs_db = self.get_similar_questions_db(rewritten)
                 found_matches, qa_pairs_table = self.get_similar_questions_table(rewritten)
@@ -502,19 +373,16 @@ class ChatService:
                     )
                     seen_questions.add(q)
 
-                
                 qa_pairs_for_llm = qa_pairs_db + qa_pairs_table
 
                 logger.info(f"Found similar questions in database: {qa_pairs_for_llm}")
-
-                hypo_chunks_list.append(hypo_chunks)
 
                 rag_context = ""
                 rag_docu_time = None
 
                 if chat_manager.need_rag:
                     retriever = self.rag_manager._retrievers[0]
-                    retriever_content = retriever.invoke(rewritten, hypo_chunks)
+                    retriever_content = retriever.invoke(rewritten)
                     all_retrieved_content.append(retriever_content)
 
                     rag_context, timeinfos = get_rag_content(chat_manager, retriever_content, rewritten, chat_manager.query_time, retriever)
@@ -565,15 +433,6 @@ class ChatService:
             
         chat_manager.add_to_qa_history(question, final_answer)
         chat_manager.all_retrieved_content = all_retrieved_content
-        chat_manager.hypo_chunks = hypo_chunks_list
-
-        # Start a thread to generate chat summary
-        # summary_thread = threading.Thread(
-        #     target=self.generate_chat_summary,
-        #     args=(session_id,)
-        # )
-        # summary_thread.daemon = True  # do not block application shutdown
-        # summary_thread.start()
         
     def generate_chat_summary(self, session_id: str):
         '''
