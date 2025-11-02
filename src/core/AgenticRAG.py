@@ -1,12 +1,9 @@
 import json
 import logging
-from typing import TypedDict, List, Dict, Any, Annotated
-from datetime import datetime
-from operator import add
-
-# LangGraph imports
+from typing import TypedDict, List, Dict, Any
 from langgraph.graph import StateGraph, END
-from langchain_core.messages import HumanMessage
+
+from prompts.agent_prompt import FINAL_SYNTHESIS_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +22,18 @@ class AgentState(TypedDict):
     query_time: str                          # 查询时间（YYYY-MM-DD）
 
     # ===== Retrieval 阶段 =====
-    retrieved_docs: Annotated[List[str], add]  # 检索到的文档（支持累加）
-    rag_context: str                         # 格式化后的 RAG 上下文
+    sub_query_contexts: Dict[str, str]       # 每个 sub-query 对应的 RAG context
 
     # ===== Tool Execution 阶段 =====
     tool_results: Dict                       # 工具调用结果字典
 
     # ===== Synthesis 阶段 =====
+    sub_answers: Dict[str, str]              # 每个 sub-query 对应的答案
     final_answer: str                        # 最终生成的答案
 
     # ===== Validation 阶段 =====
     is_complete: bool                        # 答案是否完整
-    missing_info: str                        # 缺失的信息描述
+    missing_info: List[str]                  # 缺失的信息描述列表
 
     # ===== 循环控制 =====
     iteration: int                           # 当前迭代次数
@@ -46,7 +43,7 @@ class AgentState(TypedDict):
 async def planning_node(state: AgentState) -> Dict[str, Any]:
     """
     问题分解节点
-    复用原有的 if_query_rag 逻辑
+    复用原有的 if_query_rag_and_rewrite 逻辑
     """
     question = state["original_query"]
     qa_history = state["qa_history"]
@@ -55,7 +52,7 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
     logger.info(f"Planning node processing question: {question}")
 
     # 调用原有的问题改写逻辑
-    rewrittens = chat_manager.if_query_rag(question, qa_history)
+    rewrittens = chat_manager.if_query_rag_and_rewrite(question, qa_history)
 
     # 确保 rewrittens 是列表格式
     if isinstance(rewrittens, str):
@@ -75,26 +72,28 @@ async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     检索节点
     支持初次检索和补充检索
     """
-    sub_queries = state["sub_queries"].copy()
     rag_manager = state["rag_manager"]
     chat_manager = state["chat_manager"]
 
-    logger.info(f"Retrieval node processing queries: {sub_queries}")
+    # 如果有缺失信息，只搜索缺失信息；否则搜索原始的 sub_queries
+    missing_info = state.get("missing_info", [])
+    if missing_info:
+        queries_to_search = missing_info
+        logger.info(f"补充检索缺失信息: {queries_to_search}")
+    else:
+        queries_to_search = state["sub_queries"].copy()
+        logger.info(f"初次检索 sub_queries: {queries_to_search}")
 
-    # 如果是补充检索，添加缺失信息到查询列表
-    if state.get("missing_info"):
-        sub_queries.append(state["missing_info"])
-        logger.info(f"补充检索: {state['missing_info']}")
+    # 检索所有子问题，保存每个 query 对应的 context
+    sub_query_contexts = {}
 
-    # 检索所有子问题
-    all_docs = []
-    all_contexts = []
-
-    for query in sub_queries:
+    for query in queries_to_search:
         logger.info(f"Processing sub-question: {query}")
 
         retriever = rag_manager._retrievers[0]
         retriever_content = retriever.invoke(query)
+
+        logger.debug(f"Retriever content: {retriever_content}")
 
         # 复用原有的rerank逻辑
         from core.ChatService import get_rag_content
@@ -102,19 +101,13 @@ async def retrieval_node(state: AgentState) -> Dict[str, Any]:
             chat_manager, retriever_content, query, chat_manager.query_time, retriever
         )
 
-        all_contexts.append(current_context)
-        all_docs.extend([chunk['page_content'] for chunk in retriever_content])
+        logger.info(current_context)
 
-    # 合并所有上下文
-    rag_context = "\n\n".join(all_contexts)
-
-    # 累加到已有的retrieved_docs
-    existing_docs = state.get("retrieved_docs", [])
-    updated_docs = existing_docs + all_docs
+        # 保存每个 query 对应的 context
+        sub_query_contexts[query] = current_context
 
     return {
-        "retrieved_docs": updated_docs,
-        "rag_context": rag_context
+        "sub_query_contexts": sub_query_contexts
     }
 
 
@@ -137,37 +130,89 @@ async def tool_execution_node(state: AgentState) -> Dict[str, Any]:
 async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     """
     答案生成节点
-    复用原有的 chat_async 逻辑
+    分两步生成：
+    1. 先对每个 sub-query 生成答案
+    2. 再基于所有 sub-answers 生成最终答案
     """
     chat_manager = state["chat_manager"]
+    sub_query_contexts = state.get("sub_query_contexts", {})
+    accumulated_sub_answers = state.get("sub_answers", {})
 
     logger.info("Synthesis node generating answer")
 
-    # 构建完整的 RAG context
-    rag_context = state.get("rag_context", "")
-
-    # 如果有工具结果，追加到 context
-    tool_results = state.get("tool_results", {})
-    if tool_results:
-        tool_info = "\n\n实时市场数据:\n" + json.dumps(tool_results, indent=2, ensure_ascii=False)
-        rag_context = f"{tool_info}\n\n{rag_context}" if rag_context else tool_info
-
-    # 调用原有的答案生成逻辑
+    # 步骤1: 对每个 sub-query 生成答案
+    new_sub_answers = {}
     lang = '中文' if any('\u4e00' <= char <= '\u9fff' for char in state["original_query"]) else 'English'
 
-    # 使用chat_internal方法生成答案
-    response = chat_manager.chat_internal(
-        user_input=state["original_query"],
-        rag_context=rag_context,
-        rag_docu_time=state.get("query_time"),
-        lang=lang,
-        stream=False
+    for query, context in sub_query_contexts.items():
+        logger.info(f"生成 sub-query 答案: {query}")
+
+        # 为每个 sub-query 生成答案
+        response = chat_manager.chat_internal(
+            user_input=query,
+            rag_context=context,
+            rag_docu_time=state.get("query_time"),
+            lang=lang,
+            stream=False
+        )
+
+        sub_answer = response.choices[0].message.content if response else "抱歉，生成答案时出错。"
+        new_sub_answers[query] = sub_answer
+        logger.info(f"Sub-answer: {sub_answer}")
+
+    # 步骤2: 基于所有 sub-answers 生成最终答案
+    logger.info("基于 sub-answers 生成最终答案")
+
+    accumulated_sub_answers.update(new_sub_answers)
+
+    # 构建包含所有 sub-answers 的上下文
+    final_answer_context = "\n\n".join([
+        f"Sub-query: {query}\nAnswer: {answer}"
+        for query, answer in accumulated_sub_answers.items()
+    ])
+
+    # 如果有工具结果，也添加到 context
+    tool_results = state.get("tool_results", {})
+    if tool_results:
+        tool_info = "实时市场数据:\n" + json.dumps(tool_results, indent=2, ensure_ascii=False)
+        final_answer_context = f"{tool_info}\n\n{final_answer_context}"
+
+    logger.info(f"[Synthesis] 最终答案上下文: \n{final_answer_context}")
+
+    # 生成最终答案
+    # 不再使用 chat_internal
+    # final_response = chat_manager.chat_internal(
+    #     user_input=state["original_query"],
+    #     rag_context=final_answer_context,
+    #     rag_docu_time=state.get("query_time"),
+    #     lang=lang,
+    #     stream=False
+    # )
+
+    prompt = FINAL_SYNTHESIS_PROMPT_TEMPLATE.format(
+        original_query=state['original_query'],
+        sub_answers=final_answer_context,
+        lang=lang
     )
 
-    # 提取答案文本
-    answer = response.choices[0].message.content if response else "抱歉，生成答案时出错。"
+    messages = [{"role": "user", "content": prompt}]
+    final_answer = ""
 
-    return {"final_answer": answer}
+    try:
+        response = chat_manager.llm.chat.completions.create(
+            model=chat_manager.model_name,
+            messages=messages,
+            temperature=0,
+            max_tokens=512
+        )
+        final_answer = final_answer = response.choices[0].message.content
+    except Exception as e:
+        print(f"Error during final synthesis LLM call: {e}")
+
+    return {
+        "sub_answers": accumulated_sub_answers,
+        "final_answer": final_answer
+    }
 
 
 async def validation_node(state: AgentState) -> Dict[str, Any]:
@@ -191,15 +236,40 @@ async def validation_node(state: AgentState) -> Dict[str, Any]:
 当前答案:
 {answer}
 
-请按以下格式回答:
-完整性: [是/否]
-原因: [简要说明]
-缺失信息: [如果不完整，用一个具体的检索问题描述缺少什么，如"2024年Q3的销量数据"]
+请**严格**按以下 **JSON 格式**回答，不要包含任何额外的解释或文本，确保输出可以直接被解析：
+{{
+  "完整性": "[是/否]",
+  "原因": "[简要说明]",
+  "缺失信息": [
+    "[具体、可检索的缺失信息查询 1]",
+    "[具体、可检索的缺失信息查询 2]",
+    ...
+  ]
+}}
 
 要求:
 1. 如果所有子问题都被回答，则判断为"是"
 2. 如果答案含糊或缺少关键数据，判断为"否"
-3. "缺失信息"必须是可以直接用于检索的具体问题
+3. "缺失信息"字段的值必须是一个 **JSON 字符串数组（列表）**。
+4. 列表中的每个元素必须是**可以立即用于检索**的、具体的、原子化的查询。
+5. 在无法直接搜到结果时，优先将用户问题或未回答的子问题拆解成更原子化或更具体的查询（例如将"2023年各季度的销量"拆解为"2023年Q1销量"、"2023年Q2销量"等）。
+6. 如果"完整性"为"是"，则"缺失信息"字段的值应为**空列表 `[]`**。
+
+**示例（针对用户问题: 极氪 2023 年每个季度的研发费用？）：**
+
+{{
+  "完整性": "否",
+  "原因": "答案中未提供任何季度的研发费用数据。",
+  "缺失信息": [
+    "极氪2023年第一季度研发费用",
+    "极氪2023年第二季度研发费用",
+    "极氪2023年第三季度研发费用",
+    "极氪2023年第四季度研发费用"
+  ]
+}}
+
+===
+开始输出回答
 """
 
     try:
@@ -211,26 +281,34 @@ async def validation_node(state: AgentState) -> Dict[str, Any]:
             model=chat_manager.model_name,
             messages=messages,
             temperature=0,
-            max_tokens=200
+            max_tokens=512,
+            response_format={"type": "json_object"}
         )
 
         response_text = response.choices[0].message.content
-        logger.info(f"Validation 结果: {response_text}")
+
+        logger.info(f"Validating 答案: {state['final_answer']}")
+        logger.info(f"Validation 结果: \n{response_text}")
 
         # 解析验证结果
-        lines = response_text.strip().split("\n")
-        is_complete = "是" in lines[0]
-        missing_info = ""
+        json_text = response_text.strip()
+        try:
+            if json_text.startswith("```json"):
+                json_text = json_text.replace("```json", "").replace("```", "")
+            
+            validation_result = json.loads(json_text)
 
-        if not is_complete:
-            for line in lines:
-                if line.startswith("缺失信息"):
-                    missing_info = line.split(":", 1)[1].strip()
-                    break
+            is_complete = validation_result.get("完整性", "").strip() == "是"
+            missing_info_list = validation_result.get("缺失信息", [])
+        
+        except json.JSONDecodeError as e:
+            logger.error(f"JSON 解析失败: {e}")
+            is_complete = False
+            missing_info_list = [f"重新尝试检索用户问题: {state['question']}"]
 
         return {
             "is_complete": is_complete,
-            "missing_info": missing_info,
+            "missing_info": missing_info_list,
             "iteration": state["iteration"] + 1
         }
 
@@ -347,12 +425,12 @@ async def answer_with_agentic_rag(
         need_rag=False,
         sub_queries=[],
         query_time="",
-        retrieved_docs=[],
-        rag_context="",
+        sub_query_contexts={},
         tool_results={},
+        sub_answers={},
         final_answer="",
         is_complete=False,
-        missing_info="",
+        missing_info=[],
 
         # 循环控制
         iteration=0,

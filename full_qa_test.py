@@ -20,7 +20,7 @@ logging.basicConfig(
     level=logging.INFO, 
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('agentic_rag_test.log'),  # 写入文件
+        logging.FileHandler('check_freq_qa_data.log'),  # 写入文件
         logging.StreamHandler()  # 同时输出到控制台
     ]
 )

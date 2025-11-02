@@ -57,7 +57,8 @@ def get_rag_content(chat_manager: ChatManager, chunks, rewritten_question: str, 
     selected_chunks = sorted(selected_chunks, key=lambda x: x['metadata']['global_id'])
 
     # Form rag_content, the overall context given to LLM, by concatenating selected chunks' content
-    rag_content = "\n".join([f"Date Published: {chunk['metadata'].get('date_published', 'N/A')}; Chunk Content: {chunk['page_content']}" for chunk in selected_chunks])
+    separator = "\n" + "-"*60 + "\n"
+    rag_content = separator.join([f"Date Published: {chunk['metadata'].get('date_published', 'N/A')}; Chunk Source: {chunk['metadata']['doc_id']}; Chunk Content: {chunk['page_content']}" for chunk in selected_chunks])
     time_info_list = [chunk['metadata'].get('date_published', "N/A") for chunk in selected_chunks]
     # The rag info of each sub-question is added to the rag_info of the original question  
     sub_question_info = pd.DataFrame({
@@ -69,7 +70,6 @@ def get_rag_content(chat_manager: ChatManager, chunks, rewritten_question: str, 
     })
     chat_manager.rag_info = pd.concat([chat_manager.rag_info, sub_question_info], ignore_index=True) 
     return rag_content, time_info_list
-
 
 
 class ChatService:
@@ -497,7 +497,7 @@ class ChatService:
 
             logger.info(f"Agentic RAG 最终答案: {answer}")
 
-            return answer, "", chat_manager.rag_info, [question], [], [], chat_manager.get_qa_history()
+            return answer, [question], chat_manager.get_qa_history()
 
         except Exception as e:
             logger.error(f"Agentic RAG 执行失败: {str(e)}")

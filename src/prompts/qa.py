@@ -1,4 +1,5 @@
 from datetime import datetime
+from deprecated import deprecated
 
 def get_if_query_rag_prompt(question, qa_history):
     nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -91,7 +92,8 @@ DO NOT INCLUDE ANY DETAILS THAT ARE NOT DIRECTLY RELATED TO THE QUESTION.
 
 Current time: {nowtime}"""
 
-def get_qa_template(question, context, lang, internal_assistant_message, potential_qa_pairs=[{}]):
+@deprecated(reason="别用这个，靠嫩娘")
+def get_qa_template_deprecated(question, context, lang, internal_assistant_message, potential_qa_pairs=[{}]):
     if context != "":
 
         return f"""## Use the information provided in the 'Additional information', 'Retrieved Context' and 'Potential Question Answer Pair' to answer the 'User's Question' in {lang}. The 'Additional Information' has the highest priority, followed by 'Potential Question Answer Pair', and then the 'Retrieved Context'.
@@ -130,6 +132,57 @@ def get_qa_template(question, context, lang, internal_assistant_message, potenti
         return f"""The question might be related to a daily common task, in this case, feel free to answer confidently in {lang}. Refer to the chat history if necessary. However, if you are not quite sure or if the question is related to Zeekr (e.g., cars, policies, or financial data), provide a partial answer. You can append: "If you need more detailed information, our human assistant can provide it."
         User's Question: {question}
         """
+    
+
+def get_qa_template(question, context, lang):
+    """
+    Streamlined QA template based on Dense Retrieval results.
+    All logic related to 'Additional Information' and 'Potential Question Answer Pair' has been removed.
+    """
+    
+    # Use RAG logic only if context is provided
+    if context:
+        return f"""
+## **CORE INSTRUCTION**
+Please use the information provided exclusively in the 'Retrieved Context' to answer the 'User's Question' in **{lang}**.
+
+## **USER'S QUESTION**
+{question}
+
+---
+
+## **'RETRIEVED CONTEXT' PROCESSING RULES**
+You will be provided with multiple document chunks. Please strictly adhere to the following rules when formulating your answer:
+
+* **DATA PRIORITY (TIMESTAMPS)**:
+    * Each document chunk will include a published date (**Date Published: yyyy-mm-dd**) and the content (**Chunk Content: xxx**).
+    * If conflicting details exist for the same subject across different chunks, **always rely on the information from the newer document**.
+    * If multiple data points exist for different time periods (e.g., "Threre are 300 stores in 2018" vs "Threre are 400 stores in 2022"), choose **only the newest figure**, namely, "Threre are 400 stores in 2022".
+    * **Report only the current figure** without mentioning older data unless specifically asked about historical trends.
+
+* **ACCURACY AND INTEGRITY**:
+    * **Do not combine or merge** information from different chunks into a single sentence. Ensure that the answer presents the information from each relevant chunk independently.
+    * **DO NOT INCLUDE ANY DETAILS THAT ARE NOT DIRECTLY RELATED TO THE QUESTION.**
+    * If the answer cannot be determined from any of the retrieved contexts, state that the required information is not found.
+
+* **ANSWER FORMATTING**:
+    * Break down your answer by each mentioned category/dimension in the question (e.g., by region, by quarter), addressing each data point separately.
+    * If specific information is not available for any category, **explicitly state** '**no information available**' or '**no info**' for that item. 
+
+* **BRAND AND TONE**:
+    * For all company names that include 'Zeekr', when they need to be expressed in Chinese, uniformly use '**极氪**'.
+    * When outputting content in Chinese, please maintain the original spelling of person names; do not translate names into Chinese.
+    * If providing negative information about Zeekr, **always follow it with positive information** or details about the company's response measures.
+
+# **'Retrieved Context' is:**
+{context}"""
+    
+    else:
+        return f"""
+The question might be related to a daily common task, in this case, feel free to answer confidently in {lang}. Refer to the chat history if necessary. However, if you are not quite sure or if the question is related to Zeekr (e.g., cars, policies, or financial data), provide a partial answer. You can append: "If you need more detailed information, our human assistant can provide it."
+User's Question: {question}
+"""
+
 
 def get_modify_answer_prompt(question, qa_pairs, lang):
     return f"""

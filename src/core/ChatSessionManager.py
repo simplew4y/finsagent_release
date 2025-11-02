@@ -364,7 +364,7 @@ class ChatManager:
         return selected_indices[::-1]
 
     # sync streaming/ non-streaming chat
-    def chat_internal(self, user_input, rag_context='', rag_docu_time=None, lang: str='en', potential_qa=[{}], stream=False, internal_input=None, interrupt_index=None):
+    def chat_internal(self, user_input, rag_context='', rag_docu_time=None, lang: str='en', stream=False, internal_input=None, interrupt_index=None):
         # Handle modification of the previous assistant message if the interrupt index is provided
         if interrupt_index is not None:
             self.modify_previous_assistant_message(interrupt_index)
@@ -375,7 +375,7 @@ class ChatManager:
             user_input = f"[Internal Assistant Information]: {internal_input}\n\nUser Input: {user_input}"
 
         # Now create the user message and append it to the chat history
-        user_message = {"role": "user", "content": prompts.get_qa_template(user_input, rag_context, lang, self.get_internal_assitant_message(), potential_qa)}
+        user_message = {"role": "user", "content": prompts.get_qa_template(user_input, rag_context, lang)}
         time_info = f"\nAt the end of your response, include only one sentence stating that the information is based on knowledge available before {rag_docu_time}, and ensure that the language used remains consistent with previous responses." if rag_docu_time else ""
 
         # print(user_message)

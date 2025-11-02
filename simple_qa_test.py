@@ -16,7 +16,7 @@ logging.basicConfig(
     level=logging.INFO, 
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('agentic_rag_test.log'),  # 写入文件
+        logging.FileHandler('./logs/极氪2023年和2024年每个季度的研发费用.log'),  # 写入文件
         logging.StreamHandler()  # 同时输出到控制台
     ]
 )
@@ -58,14 +58,15 @@ def simple_qa_test():
         )
 
         # 测试问题
-        test_question = "极氪2023年第2季度和第三季度分别的研发费用"
+        # test_question = "极氪2023年第2季度和第三季度分别的研发费用"
+        test_question = "极氪2023年和2024年每个季度的研发费用"
         session_id = "simple_test_session"
 
         logger.info(f"开始测试问题: {test_question}")
         logger.info("="*60)
 
         # 使用 Agentic RAG 生成答案
-        answer, rag_context, rag_info, rewritten, hypo_chunks, retrieved_content, qa_history = chat_service.generate_response_agentic(
+        answer, rewritten, qa_history = chat_service.generate_response_agentic(
             question=test_question,
             session_id=session_id
         )
