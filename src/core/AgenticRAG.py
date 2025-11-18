@@ -3,7 +3,7 @@ import logging
 from typing import TypedDict, List, Dict, Any
 from langgraph.graph import StateGraph, END
 
-from prompts.agent_prompt import FINAL_SYNTHESIS_PROMPT_TEMPLATE
+from prompts.agent_prompt import FINAL_SYNTHESIS_PROMPT_TEMPLATE, VALIDATION_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
 
@@ -179,16 +179,6 @@ async def synthesis_node(state: AgentState) -> Dict[str, Any]:
 
     logger.info(f"[Synthesis] 最终答案上下文: \n{final_answer_context}")
 
-    # 生成最终答案
-    # 不再使用 chat_internal
-    # final_response = chat_manager.chat_internal(
-    #     user_input=state["original_query"],
-    #     rag_context=final_answer_context,
-    #     rag_docu_time=state.get("query_time"),
-    #     lang=lang,
-    #     stream=False
-    # )
-
     prompt = FINAL_SYNTHESIS_PROMPT_TEMPLATE.format(
         original_query=state['original_query'],
         sub_answers=final_answer_context,
@@ -227,50 +217,12 @@ async def validation_node(state: AgentState) -> Dict[str, Any]:
 
     logger.info("Validation node checking answer completeness")
 
-    # 构建验证 prompt
-    validation_prompt = f"""你是一个答案质量评估专家。请判断以下答案是否完整回答了用户的问题。
-
-用户问题: {question}
-子问题列表: {sub_queries}
-
-当前答案:
-{answer}
-
-请**严格**按以下 **JSON 格式**回答，不要包含任何额外的解释或文本，确保输出可以直接被解析：
-{{
-  "完整性": "[是/否]",
-  "原因": "[简要说明]",
-  "缺失信息": [
-    "[具体、可检索的缺失信息查询 1]",
-    "[具体、可检索的缺失信息查询 2]",
-    ...
-  ]
-}}
-
-要求:
-1. 如果所有子问题都被回答，则判断为"是"
-2. 如果答案含糊或缺少关键数据，判断为"否"
-3. "缺失信息"字段的值必须是一个 **JSON 字符串数组（列表）**。
-4. 列表中的每个元素必须是**可以立即用于检索**的、具体的、原子化的查询。
-5. 在无法直接搜到结果时，优先将用户问题或未回答的子问题拆解成更原子化或更具体的查询（例如将"2023年各季度的销量"拆解为"2023年Q1销量"、"2023年Q2销量"等）。
-6. 如果"完整性"为"是"，则"缺失信息"字段的值应为**空列表 `[]`**。
-
-**示例（针对用户问题: 极氪 2023 年每个季度的研发费用？）：**
-
-{{
-  "完整性": "否",
-  "原因": "答案中未提供任何季度的研发费用数据。",
-  "缺失信息": [
-    "极氪2023年第一季度研发费用",
-    "极氪2023年第二季度研发费用",
-    "极氪2023年第三季度研发费用",
-    "极氪2023年第四季度研发费用"
-  ]
-}}
-
-===
-开始输出回答
-"""
+    # 构建验证 pormpt
+    validation_prompt = VALIDATION_PROMPT_TEMPLATE.format(
+        question=question,
+        sub_queries=sub_queries,
+        answer=answer
+    )
 
     try:
         # 构建消息
