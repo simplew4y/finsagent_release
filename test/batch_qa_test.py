@@ -7,8 +7,8 @@ import os
 import sys
 import yaml
 import logging
+import json
 
-# 添加 src 目录到 Python 路径
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
 # 设置日志
@@ -16,11 +16,13 @@ logging.basicConfig(
     level=logging.INFO, 
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('./logs/极氪2023年和2024年每个季度的研发费用.log'),  # 写入文件
-        logging.StreamHandler()  # 同时输出到控制台
+        logging.FileHandler('./logs/full_qa_test_20251117.log'),
+        logging.StreamHandler()
     ]
 )
 logger = logging.getLogger(__name__)
+
+OUTPUT_FILENAME = "./results/agent_answer.json"
 
 def load_config():
     """加载配置文件"""
@@ -42,6 +44,8 @@ def simple_qa_test():
         logger.error("无法加载配置，退出测试")
         return
 
+    test_results: List[Dict[str, Any]] = []
+
     try:
         # 导入必要模块
         from core.ChatService import ChatService
@@ -57,34 +61,37 @@ def simple_qa_test():
             rerank_topk=5
         )
 
-        # 测试问题
-        # test_question = "极氪2023年第2季度和第三季度分别的研发费用"
-        test_question = "极氪2023年和2024年每个季度的研发费用"
-        session_id = "simple_test_session"
+        # 加载问题列表
+        with open("/root/autodl-tmp/dir_whw/FinSagent/test/question_zeekr_gt.json", 'r', encoding='utf-8') as f:
+            questions = json.load(f)
+        logger.info(f"加载了 {len(questions)} 个问题")
 
-        logger.info(f"开始测试问题: {test_question}")
-        logger.info("="*60)
+        # 批量测试
+        for i, q in enumerate(questions):
+            test_question = q['original_question']
+            session_id = f"test_session_{i}"
 
-        # 使用 Agentic RAG 生成答案
-        answer, rewritten, qa_history = chat_service.generate_response_agentic(
-            question=test_question,
-            session_id=session_id
-        )
+            logger.info(f"\n{'='*60}")
+            logger.info(f"[{i}/{len(questions)}] 测试问题: {test_question}")
+            logger.info("="*60)
 
-        # 输出结果
-        logger.info("="*60)
-        logger.info("测试结果:")
-        logger.info(f"原始问题: {test_question}")
-        logger.info(f"最终答案: {answer}")
-        logger.info(f"重写后的问题: {rewritten}")
-        logger.info(f"QA历史: {qa_history}")
+            # 使用 Agentic RAG 生成答案
+            answer, rewritten, qa_history = chat_service.generate_response_agentic(
+                question=test_question,
+                session_id=session_id
+            )
 
-        print("\n" + "="*60)
-        print("🎉 Agentic RAG 测试完成!")
-        print("="*60)
-        print(f"问题: {test_question}")
-        print(f"答案: {answer}")
-        print("="*60)
+            test_results.append({
+                "id": i,
+                "question": test_question,
+                "answer": answer,
+            })
+
+        logger.info(f"\n🎉 完成 {len(questions)} 个问题的测试!")
+        logger.info(f"\n正在保存测试结果到文件: {OUTPUT_FILENAME}...")
+        with open(OUTPUT_FILENAME, 'w', encoding='utf-8') as f:
+            json.dump(test_results, f, ensure_ascii=False, indent=4)
+        logger.info(f"✅ 结果已成功保存到 {OUTPUT_FILENAME}")
         
     except Exception as e:
         logger.error(f"测试执行失败: {e}")
@@ -92,5 +99,5 @@ def simple_qa_test():
         traceback.print_exc()
 
 if __name__ == "__main__":
-    print("🚀 开始 Agentic RAG 简单测试...")
+    print("🚀 开始 Agentic RAG 批量测试...")
     simple_qa_test()
