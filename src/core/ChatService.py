@@ -503,3 +503,38 @@ class ChatService:
             logger.error(f"Agentic RAG 执行失败: {str(e)}")
             # 如果失败，回退到普通的异步方法
             return self.generate_response_async(question, session_id)
+
+    def generate_response_with_controller(self, question: str, session_id: str):
+        """
+        Use the High-Level TaskController to plan and execute the answer using AgenticRAG steps.
+        """
+        chat_manager = self.get_or_create_chat_manager(session_id)
+        self.cleanup_old_sessions()
+        
+        try:
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            
+            controller = TaskController(chat_manager, self.rag_manager)
+            
+            try:
+                answer = loop.run_until_complete(controller.run(question))
+            finally:
+                loop.close()
+
+            # Update history with the final answer
+            # Note: controller.run might have added intermediate steps to history if configured,
+            # but here we just ensure the main question is recorded.
+            # However, AgenticRAG inside controller already adds to history?
+            # Let's check. AgenticRAG adds to history at the end of its workflow.
+            # But TaskController calls AgenticRAG multiple times.
+            # We probably want the "Master" question/answer pair in the history too.
+            
+            chat_manager.add_to_qa_history(question, answer)
+            
+            return answer, [question], chat_manager.get_qa_history()
+
+        except Exception as e:
+            logger.error(f"TaskController execution failed: {str(e)}")
+            return self.generate_response_async(question, session_id)
