@@ -1,20 +1,39 @@
+"""
+AgenticRAG - Agentic RAG Workflow
+
+纯函数实现的 Workflow,通过 state 传递能力
+"""
+
+import ast
 import json
 import logging
 from typing import TypedDict, List, Dict, Any
+from datetime import datetime
+
 from langgraph.graph import StateGraph, END
 
 from prompts.agent_prompt import FINAL_SYNTHESIS_PROMPT_TEMPLATE, VALIDATION_PROMPT_TEMPLATE
+from prompts.qa import (
+    IF_QUERY_RAG_PROMPT_TEMPLATE,
+    SYS_PROMPT_TEMPLATE,
+    QA_TEMPLATE_WITH_CONTEXT,
+    QA_TEMPLATE_WITHOUT_CONTEXT
+)
+from utils.tools import get_stock_price, get_ipo_info
 
 logger = logging.getLogger(__name__)
+
 
 class AgentState(TypedDict):
     """LangGraph 状态定义"""
 
     # ===== 输入层 =====
     original_query: str                      # 用户原始问题
-    qa_history: List[Dict]                   # 历史对话记录
-    chat_manager: object                     # ChatManager 实例
-    rag_manager: object                      # RAGManager 实例
+    chat_history: List[Dict]                 # 对话历史 [{"role": "user/assistant", "content": "..."}]
+
+    # ===== 能力层引用 =====
+    rag: object                              # RAG 组件
+    session_manager: object                  # SessionManager (提供 LLM Client 和 Tools Schema)
 
     # ===== Planning 阶段 =====
     need_rag: bool                           # 是否需要 RAG 检索
@@ -42,162 +61,316 @@ class AgentState(TypedDict):
 
 async def planning_node(state: AgentState) -> Dict[str, Any]:
     """
-    问题分解节点
-    复用原有的 if_query_rag_and_rewrite 逻辑
+    问题分解节点 (纯函数)
     """
     question = state["original_query"]
-    qa_history = state["qa_history"]
-    chat_manager = state["chat_manager"]
+    chat_history = state["chat_history"]
+    session_manager = state["session_manager"]
 
-    logger.info(f"Planning node processing question: {question}")
+    logger.info(f"{'='*80}")
+    logger.info(f"🧠 Planning Node: Question Decomposition")
+    logger.info(f"{'='*80}")
+    logger.info(f"📥 Original Question: {question}")
 
-    # 调用原有的问题改写逻辑
-    rewrittens = chat_manager.if_query_rag_and_rewrite(question, qa_history)
+    # 构建 chat_history 字符串用于 prompt
+    chat_history_str = "\n".join([
+        f"{msg['role']}: {msg['content']}"
+        for msg in chat_history
+    ])
 
-    # 确保 rewrittens 是列表格式
-    if isinstance(rewrittens, str):
-        rewrittens = [rewrittens]
+    nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    year = 2025
 
-    return {
-        "need_rag": chat_manager.need_rag,
-        "sub_queries": rewrittens,
-        "query_time": chat_manager.query_time.strftime("%Y-%m-%d"),
-        "iteration": 0,
-        "max_iterations": 3
-    }
+    prompt = IF_QUERY_RAG_PROMPT_TEMPLATE.format(
+        question=question,
+        qa_history=chat_history_str,
+        nowtime=nowtime,
+        year=year
+    )
+
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": question}
+    ]
+
+    # 调用 LLM
+    try:
+        response = session_manager.call_llm(messages, temperature=0, top_p=0.8)
+
+        # 解析响应
+        response_lines = response.choices[0].message.content.strip().split("\n")
+
+        if len(response_lines) < 3:
+            logger.error(f"❌ Invalid response format, expected 3 lines, got {len(response_lines)}")
+            # 使用默认值
+            sub_queries = [question]
+            query_time = datetime.now()
+            need_rag = True
+        else:
+            sub_queries = ast.literal_eval(response_lines[0].strip())
+            query_time = datetime.strptime(response_lines[1].strip(), "%Y-%m-%d")
+            need_rag = "yes" in response_lines[2].strip().lower()
+
+        # 确保 sub_queries 是列表
+        if isinstance(sub_queries, str):
+            sub_queries = [sub_queries]
+
+        # Debug: 打印 planning 结果
+        logger.info(f"{'▓'*80}")
+        logger.info(f"✅ Planning Results:")
+        logger.info(f"   📋 Sub-Queries ({len(sub_queries)}):")
+        for i, sq in enumerate(sub_queries, 1):
+            logger.info(f"      {i}. {sq}")
+        logger.info(f"   📅 Query Time: {query_time}")
+        logger.info(f"   🔍 Need RAG: {need_rag}")
+        logger.info(f"{'▓'*80}")
+
+        return {
+            "need_rag": need_rag,
+            "sub_queries": sub_queries,
+            "query_time": query_time.strftime("%Y-%m-%d"),
+            "iteration": 0,
+            "max_iterations": 3
+        }
+
+    except Exception as e:
+        logger.error(f"❌ Planning node failed: {str(e)}", exc_info=True)
+        # 使用默认值
+        return {
+            "need_rag": True,
+            "sub_queries": [question],
+            "query_time": datetime.now().strftime("%Y-%m-%d"),
+            "iteration": 0,
+            "max_iterations": 3
+        }
 
 
 async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     """
-    检索节点
-    支持初次检索和补充检索
+    检索节点 (纯函数)
     """
-    rag_manager = state["rag_manager"]
-    chat_manager = state["chat_manager"]
+    rag = state["rag"]
 
-    # 如果有缺失信息，只搜索缺失信息；否则搜索原始的 sub_queries
+    # 确定要检索的查询
     missing_info = state.get("missing_info", [])
+    queries_to_search = missing_info if missing_info else state["sub_queries"]
+
     if missing_info:
-        queries_to_search = missing_info
         logger.info(f"补充检索缺失信息: {queries_to_search}")
     else:
-        queries_to_search = state["sub_queries"].copy()
         logger.info(f"初次检索 sub_queries: {queries_to_search}")
 
-    # 检索所有子问题，保存每个 query 对应的 context
     sub_query_contexts = {}
+    query_time = datetime.strptime(state["query_time"], "%Y-%m-%d")
 
     for query in queries_to_search:
-        logger.info(f"Processing sub-question: {query}")
+        logger.info(f"{'='*80}")
+        logger.info(f"🔍 Retrieving for Sub-Query: {query}")
+        logger.info(f"{'='*80}")
 
-        retriever = rag_manager._retrievers[0]
-        retriever_content = retriever.invoke(query)
+        try:
+            # 调用 RAG 组件
+            rag_context, selected_chunks, time_info = rag.retrieve(query, query_time)
 
-        logger.debug(f"Retriever content: {retriever_content}")
+            logger.info(f"✅ Retrieved {len(selected_chunks)} chunks, total context length: {len(rag_context)} chars")
 
-        # 复用原有的rerank逻辑
-        from core.ChatService import get_rag_content
-        current_context, _ = get_rag_content(
-            chat_manager, retriever_content, query, chat_manager.query_time, retriever
-        )
+            # Debug: 打印每个检索到的 chunk
+            logger.info(f"{'─'*80}")
+            logger.info(f"📄 Retrieved Chunks for: {query}")
+            logger.info(f"{'─'*80}")
 
-        logger.info(current_context)
+            for i, chunk in enumerate(selected_chunks, 1):
+                logger.info(f"{'▓'*80}")
+                logger.info(f"📌 Chunk {i}/{len(selected_chunks)}")
+                logger.info(f"   Date Published: {chunk['metadata'].get('date_published', 'N/A')}")
+                logger.info(f"   Source: {chunk['metadata'].get('doc_id', 'N/A')}")
+                logger.info(f"   Bundle ID: {chunk.get('bundle_id', 'N/A')}")
+                logger.info(f"   Content: {chunk['page_content']}")
 
-        # 保存每个 query 对应的 context
-        sub_query_contexts[query] = current_context
+            sub_query_contexts[query] = rag_context
 
-    return {
-        "sub_query_contexts": sub_query_contexts
-    }
+        except Exception as e:
+            logger.error(f"❌ Retrieval failed for query '{query}': {str(e)}", exc_info=True)
+            sub_query_contexts[query] = ""
+
+    return {"sub_query_contexts": sub_query_contexts}
 
 
 async def tool_execution_node(state: AgentState) -> Dict[str, Any]:
     """
-    工具调用节点
-    复用原有的 process_tool_calls 逻辑
+    工具调用节点 (纯函数)
     """
-    chat_manager = state["chat_manager"]
+    session_manager = state["session_manager"]
 
     logger.info("Tool execution node started")
 
-    # 构建消息历史 - 简化版本，暂时返回空的工具结果
-    # TODO: 如果需要工具调用，可以在这里实现
-    tool_results = {}
+    nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    return {"tool_results": tool_results}
+    # 构建消息
+    messages = [{
+        "role": "system",
+        "content": SYS_PROMPT_TEMPLATE.format(nowtime=nowtime)
+    }]
+
+    # 添加对话历史 (最近 10 条)
+    if state["chat_history"]:
+        messages.extend(state["chat_history"][-10:])
+
+    # 添加当前问题
+    messages.append({
+        "role": "user",
+        "content": state["original_query"]
+    })
+
+    try:
+        # 调用 LLM 判断是否需要工具
+        response = await session_manager.call_llm_async(
+            messages,
+            tools=session_manager.tools_schema,
+            tool_choice="auto"
+        )
+
+        response_message = response.choices[0].message
+        tool_calls = response_message.tool_calls
+
+        tool_results = {}
+
+        if tool_calls:
+            # 工具映射
+            available_functions = {
+                "get_stock_price": get_stock_price,
+                "get_ipo_info": get_ipo_info
+            }
+
+            # 执行工具
+            for tool_call in tool_calls:
+                function_name = tool_call.function.name
+                function_to_call = available_functions.get(function_name)
+
+                if function_to_call:
+                    function_args = json.loads(tool_call.function.arguments)
+                    tool_output = function_to_call(**function_args)
+                    tool_results[function_name] = tool_output
+                    logger.info(f"Tool {function_name} executed: {tool_output}")
+                else:
+                    logger.warning(f"Tool {function_name} not found")
+
+        return {"tool_results": tool_results}
+
+    except Exception as e:
+        logger.error(f"Tool execution failed: {str(e)}", exc_info=True)
+        return {"tool_results": {}}
 
 
 async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     """
-    答案生成节点
-    分两步生成：
-    1. 先对每个 sub-query 生成答案
-    2. 再基于所有 sub-answers 生成最终答案
+    答案生成节点 (纯函数)
     """
-    chat_manager = state["chat_manager"]
+    session_manager = state["session_manager"]
     sub_query_contexts = state.get("sub_query_contexts", {})
     accumulated_sub_answers = state.get("sub_answers", {})
 
-    logger.info("Synthesis node generating answer")
+    logger.info("="*80)
+    logger.info("💡 Synthesis Node: Generating Answers")
+    logger.info("="*80)
 
-    # 步骤1: 对每个 sub-query 生成答案
+    # 1. 对每个 sub-query 生成答案
     new_sub_answers = {}
     lang = '中文' if any('\u4e00' <= char <= '\u9fff' for char in state["original_query"]) else 'English'
+    nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    for query, context in sub_query_contexts.items():
-        logger.info(f"生成 sub-query 答案: {query}")
+    for idx, (query, context) in enumerate(sub_query_contexts.items(), 1):
+        logger.info(f"{'─'*80}")
+        logger.info(f"📝 Generating Answer {idx}/{len(sub_query_contexts)}")
+        logger.info(f"   Sub-Query: {query}")
+        logger.info(f"{'─'*80}")
 
-        # 为每个 sub-query 生成答案
-        response = chat_manager.chat_internal(
-            user_input=query,
-            rag_context=context,
-            rag_docu_time=state.get("query_time"),
-            lang=lang,
-            stream=False
-        )
+        try:
+            # 构建 prompt
+            if context:
+                qa_prompt = QA_TEMPLATE_WITH_CONTEXT.format(
+                    question=query,
+                    context=context,
+                    lang=lang
+                )
+            else:
+                qa_prompt = QA_TEMPLATE_WITHOUT_CONTEXT.format(
+                    question=query,
+                    lang=lang
+                )
 
-        sub_answer = response.choices[0].message.content if response else "抱歉，生成答案时出错。"
-        new_sub_answers[query] = sub_answer
-        logger.info(f"Sub-answer: {sub_answer}")
+            messages = [{
+                "role": "system",
+                "content": SYS_PROMPT_TEMPLATE.format(nowtime=nowtime)
+            }, {
+                "role": "user",
+                "content": qa_prompt
+            }]
 
-    # 步骤2: 基于所有 sub-answers 生成最终答案
-    logger.info("基于 sub-answers 生成最终答案")
+            # 调用 LLM
+            response = session_manager.call_llm(messages, temperature=0)
+            sub_answer = response.choices[0].message.content
 
+            new_sub_answers[query] = sub_answer
+
+            # Debug: 打印生成的 sub-answer
+            answer_separator = f"{'▓'*80}"
+            logger.info(answer_separator)
+            logger.info(f"✅ Sub-Answer {idx}:")
+            logger.info(f"   Query: {query}")
+            logger.info(f"   Answer:\n{sub_answer}")
+            logger.info(answer_separator)
+
+        except Exception as e:
+            logger.error(f"❌ Failed to generate answer for '{query}': {str(e)}", exc_info=True)
+            new_sub_answers[query] = "抱歉，生成答案时出错。"
+
+    # 2. 合成最终答案
     accumulated_sub_answers.update(new_sub_answers)
 
-    # 构建包含所有 sub-answers 的上下文
+    logger.info(f"{'='*80}")
+    logger.info(f"🔀 Merging {len(accumulated_sub_answers)} Sub-Answers into Final Answer")
+    logger.info(f"{'='*80}")
+
     final_answer_context = "\n\n".join([
         f"Sub-query: {query}\nAnswer: {answer}"
         for query, answer in accumulated_sub_answers.items()
     ])
 
-    # 如果有工具结果，也添加到 context
+    # 添加工具结果
     tool_results = state.get("tool_results", {})
     if tool_results:
         tool_info = "实时市场数据:\n" + json.dumps(tool_results, indent=2, ensure_ascii=False)
         final_answer_context = f"{tool_info}\n\n{final_answer_context}"
+        logger.info(f"🔧 Added tool results to context")
 
-    logger.info(f"[Synthesis] 最终答案上下文: \n{final_answer_context}")
-
-    prompt = FINAL_SYNTHESIS_PROMPT_TEMPLATE.format(
-        original_query=state['original_query'],
-        sub_answers=final_answer_context,
-        lang=lang
-    )
-
-    messages = [{"role": "user", "content": prompt}]
-    final_answer = ""
-
+    # 生成最终答案
     try:
-        response = chat_manager.llm.chat.completions.create(
-            model=chat_manager.model_name,
-            messages=messages,
+        prompt = FINAL_SYNTHESIS_PROMPT_TEMPLATE.format(
+            original_query=state['original_query'],
+            sub_answers=final_answer_context,
+            lang=lang
+        )
+
+        response = session_manager.call_llm(
+            [{"role": "user", "content": prompt}],
             temperature=0,
             max_tokens=512
         )
-        final_answer = final_answer = response.choices[0].message.content
+
+        final_answer = response.choices[0].message.content
+
+        # Debug: 打印最终答案
+        logger.info(f"{'▓'*80}")
+        logger.info(f"🎯 Final Answer Generated:")
+        logger.info(f"{'▓'*80}")
+        logger.info(f"{final_answer}")
+        logger.info(f"{'▓'*80}")
+
     except Exception as e:
-        print(f"Error during final synthesis LLM call: {e}")
+        logger.error(f"❌ Failed to generate final answer: {str(e)}", exc_info=True)
+        # 降级策略：返回第一个 sub-answer
+        final_answer = list(accumulated_sub_answers.values())[0] if accumulated_sub_answers else "抱歉，生成答案时出错。"
 
     return {
         "sub_answers": accumulated_sub_answers,
@@ -207,56 +380,38 @@ async def synthesis_node(state: AgentState) -> Dict[str, Any]:
 
 async def validation_node(state: AgentState) -> Dict[str, Any]:
     """
-    答案验证节点
-    判断答案完整性并识别缺失信息
+    答案验证节点 (纯函数)
     """
-    chat_manager = state["chat_manager"]
-    question = state["original_query"]
-    answer = state["final_answer"]
-    sub_queries = state["sub_queries"]
+    session_manager = state["session_manager"]
 
     logger.info("Validation node checking answer completeness")
 
-    # 构建验证 pormpt
     validation_prompt = VALIDATION_PROMPT_TEMPLATE.format(
-        question=question,
-        sub_queries=sub_queries,
-        answer=answer
+        question=state["original_query"],
+        sub_queries=state["sub_queries"],
+        answer=state["final_answer"]
     )
 
     try:
-        # 构建消息
-        messages = [{"role": "user", "content": validation_prompt}]
-
-        # 调用LLM进行验证
-        response = chat_manager.llm.chat.completions.create(
-            model=chat_manager.model_name,
-            messages=messages,
+        response = session_manager.call_llm(
+            [{"role": "user", "content": validation_prompt}],
             temperature=0,
             max_tokens=512,
             response_format={"type": "json_object"}
         )
 
-        response_text = response.choices[0].message.content
+        # 解析 JSON
+        response_text = response.choices[0].message.content.strip()
 
-        logger.info(f"Validating 答案: {state['final_answer']}")
-        logger.info(f"Validation 结果: \n{response_text}")
+        if response_text.startswith("```json"):
+            response_text = response_text.replace("```json", "").replace("```", "")
 
-        # 解析验证结果
-        json_text = response_text.strip()
-        try:
-            if json_text.startswith("```json"):
-                json_text = json_text.replace("```json", "").replace("```", "")
-            
-            validation_result = json.loads(json_text)
+        validation_result = json.loads(response_text)
 
-            is_complete = validation_result.get("完整性", "").strip() == "是"
-            missing_info_list = validation_result.get("缺失信息", [])
-        
-        except json.JSONDecodeError as e:
-            logger.error(f"JSON 解析失败: {e}")
-            is_complete = False
-            missing_info_list = [f"重新尝试检索用户问题: {state['question']}"]
+        is_complete = validation_result.get("完整性", "").strip() == "是"
+        missing_info_list = validation_result.get("缺失信息", [])
+
+        logger.info(f"Validation result: complete={is_complete}, missing={missing_info_list}")
 
         return {
             "is_complete": is_complete,
@@ -264,12 +419,21 @@ async def validation_node(state: AgentState) -> Dict[str, Any]:
             "iteration": state["iteration"] + 1
         }
 
-    except Exception as e:
-        logger.error(f"Validation失败: {str(e)}")
-        # 验证失败时默认认为答案完整，避免无限循环
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON parse error: {e}")
+        # 默认认为完整,避免无限循环
         return {
             "is_complete": True,
-            "missing_info": "",
+            "missing_info": [],
+            "iteration": state["iteration"] + 1
+        }
+
+    except Exception as e:
+        logger.error(f"Validation failed: {str(e)}", exc_info=True)
+        # 默认认为完整,避免无限循环
+        return {
+            "is_complete": True,
+            "missing_info": [],
             "iteration": state["iteration"] + 1
         }
 
@@ -343,64 +507,6 @@ def build_agentic_rag_workflow() -> StateGraph:
     # ===== 编译图 =====
     app = workflow.compile()
 
+    logger.info("Agentic RAG workflow compiled successfully")
+
     return app
-
-
-async def answer_with_agentic_rag(
-    chat_manager,
-    rag_manager,
-    user_query: str
-) -> str:
-    """
-    使用 Agentic RAG 回答问题
-
-    Args:
-        chat_manager: ChatManager 实例
-        rag_manager: RAGManager 实例
-        user_query: 用户问题
-
-    Returns:
-        最终答案字符串
-    """
-
-    # 构建工作流
-    workflow = build_agentic_rag_workflow()
-
-    # 初始化状态
-    initial_state = AgentState(
-        original_query=user_query,
-        qa_history=chat_manager.qa_history,
-        chat_manager=chat_manager,
-        rag_manager=rag_manager,
-
-        # 初始化空值
-        need_rag=False,
-        sub_queries=[],
-        query_time="",
-        sub_query_contexts={},
-        tool_results={},
-        sub_answers={},
-        final_answer="",
-        is_complete=False,
-        missing_info=[],
-
-        # 循环控制
-        iteration=0,
-        max_iterations=3
-    )
-
-    # 执行工作流
-    try:
-        final_state = await workflow.ainvoke(initial_state)
-
-        # 更新 QA 历史
-        chat_manager.add_to_qa_history(
-            user_query,
-            final_state["final_answer"]
-        )
-
-        return final_state["final_answer"]
-
-    except Exception as e:
-        logger.error(f"Agentic RAG 执行失败: {str(e)}")
-        return "抱歉，处理您的问题时出现错误。"

@@ -31,7 +31,7 @@ async def plan_node(state: ControllerState) -> Dict[str, Any]:
     messages = [{"role": "user", "content": prompt}]
 
     try:
-        response = await chat_manager.llm.chat.completions.create(
+        response = chat_manager.llm.chat.completions.create(
             model=chat_manager.model_name,
             messages=messages,
             temperature=0,
@@ -129,7 +129,7 @@ async def rethink_node(state: ControllerState) -> Dict[str, Any]:
     messages = [{"role": "user", "content": prompt}]
 
     try:
-        response = await chat_manager.llm.chat.completions.create(
+        response = chat_manager.llm.chat.completions.create(
             model=chat_manager.model_name,
             messages=messages,
             temperature=0,
@@ -228,7 +228,7 @@ class TaskController:
             "final_answer": "",
             "status": "planning",
             "iteration": 0,
-            "max_iterations": 5, # Configurable budget
+            "max_iterations": 1, # Configurable budget
             "chat_manager": self.chat_manager,
             "rag_manager": self.rag_manager
         }
