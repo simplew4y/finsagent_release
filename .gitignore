@@ -9,3 +9,7 @@ qa_scripts/
 
 *.log
 *.json
+
+docs/
+
+frontend/

@@ -12,9 +12,11 @@ from datetime import datetime
 
 from langgraph.graph import StateGraph, END
 
-from prompts.agent_prompt import FINAL_SYNTHESIS_PROMPT_TEMPLATE, VALIDATION_PROMPT_TEMPLATE
-from prompts.qa import (
+from prompts.agent_prompt import (
+    FINAL_SYNTHESIS_PROMPT_TEMPLATE,
+    VALIDATION_PROMPT_TEMPLATE,
     IF_QUERY_RAG_PROMPT_TEMPLATE,
+    PLANNING_MODE_DECOMPOSE_PROMPT_TEMPLATE,
     SYS_PROMPT_TEMPLATE,
     QA_TEMPLATE_WITH_CONTEXT,
     QA_TEMPLATE_WITHOUT_CONTEXT
@@ -30,6 +32,7 @@ class AgentState(TypedDict):
     # ===== 输入层 =====
     original_query: str                      # 用户原始问题
     chat_history: List[Dict]                 # 对话历史 [{"role": "user/assistant", "content": "..."}]
+    mode: str                                # 运行模式: "quick" 或 "planning"
 
     # ===== 能力层引用 =====
     rag: object                              # RAG 组件
@@ -62,13 +65,17 @@ class AgentState(TypedDict):
 async def planning_node(state: AgentState) -> Dict[str, Any]:
     """
     问题分解节点 (纯函数)
+    支持两种模式:
+    - quick: 简单拆解，快速检索
+    - planning: 深度思考，多角度分析
     """
     question = state["original_query"]
     chat_history = state["chat_history"]
     session_manager = state["session_manager"]
+    mode = state.get("mode", "quick")  # 默认 quick 模式
 
     logger.info(f"{'='*80}")
-    logger.info(f"🧠 Planning Node: Question Decomposition")
+    logger.info(f"🧠 Planning Node: Question Decomposition (Mode: {mode.upper()})")
     logger.info(f"{'='*80}")
     logger.info(f"📥 Original Question: {question}")
 
@@ -81,12 +88,20 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
     nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     year = 2025
 
-    prompt = IF_QUERY_RAG_PROMPT_TEMPLATE.format(
-        question=question,
-        qa_history=chat_history_str,
-        nowtime=nowtime,
-        year=year
-    )
+    # 根据模式选择不同的 prompt
+    if mode == "planning":
+        prompt = PLANNING_MODE_DECOMPOSE_PROMPT_TEMPLATE.format(
+            question=question,
+            qa_history=chat_history_str,
+            nowtime=nowtime
+        )
+    else:  # quick mode
+        prompt = IF_QUERY_RAG_PROMPT_TEMPLATE.format(
+            question=question,
+            qa_history=chat_history_str,
+            nowtime=nowtime,
+            year=year
+        )
 
     messages = [
         {"role": "system", "content": prompt},
@@ -129,8 +144,7 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
             "need_rag": need_rag,
             "sub_queries": sub_queries,
             "query_time": query_time.strftime("%Y-%m-%d"),
-            "iteration": 0,
-            "max_iterations": 3
+            "iteration": 0
         }
 
     except Exception as e:

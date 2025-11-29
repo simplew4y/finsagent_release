@@ -104,7 +104,8 @@ class ChatService:
     async def generate_response_async(
         self,
         question: str,
-        session_id: str
+        session_id: str,
+        mode: str = "quick"
     ) -> Tuple[str, List[str], str]:
         """
         统一的对外接口 (非流式)
@@ -112,6 +113,9 @@ class ChatService:
         Args:
             question: 用户问题
             session_id: 会话 ID
+            mode: 运行模式 ("quick" 或 "planning")
+                - quick: 快速模式，简单拆解，快速检索
+                - planning: 规划模式，深度思考，多角度分析
 
         Returns:
             final_answer: 最终答案
@@ -121,13 +125,17 @@ class ChatService:
         session_manager = self.get_or_create_session(session_id)
         self.cleanup_old_sessions()
 
-        logger.info(f"[Session {session_id}] Processing query: {question}")
+        logger.info(f"[Session {session_id}] Processing query (mode={mode}): {question}")
 
         try:
+            # 根据模式设置最大迭代次数
+            max_iterations = 3 if mode == "quick" else 5
+
             # 初始化状态
             initial_state = {
                 "original_query": question,
                 "chat_history": session_manager.chat_history.copy(),
+                "mode": mode,  # 设置运行模式
                 "rag": self.rag,
                 "session_manager": session_manager,
 
@@ -142,7 +150,7 @@ class ChatService:
                 "is_complete": False,
                 "missing_info": [],
                 "iteration": 0,
-                "max_iterations": 3
+                "max_iterations": max_iterations
             }
 
             # 执行 Workflow
