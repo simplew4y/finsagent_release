@@ -106,7 +106,7 @@ class ChatService:
         question: str,
         session_id: str,
         mode: str = "quick"
-    ) -> Tuple[str, List[str], str]:
+    ) -> Tuple[str, str]:
         """
         统一的对外接口 (非流式)
 
@@ -119,7 +119,6 @@ class ChatService:
 
         Returns:
             final_answer: 最终答案
-            sub_queries: 子问题列表 (空列表,保持接口兼容)
             chat_history: 对话历史字符串
         """
         session_manager = self.get_or_create_session(session_id)
@@ -167,7 +166,7 @@ class ChatService:
 
             logger.info(f"[Session {session_id}] Response generated successfully")
 
-            return final_answer, [], chat_history
+            return final_answer, chat_history
 
         except Exception as e:
             logger.error(f"[Session {session_id}] Error in generate_response_async: {str(e)}", exc_info=True)

@@ -25,7 +25,6 @@ from utils.tools import get_stock_price, get_ipo_info
 
 logger = logging.getLogger(__name__)
 
-
 class AgentState(TypedDict):
     """LangGraph 状态定义"""
 

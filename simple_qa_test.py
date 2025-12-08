@@ -8,6 +8,7 @@ import sys
 import yaml
 import logging
 import asyncio
+import time
 
 # 添加 src 目录到 Python 路径
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
@@ -62,10 +63,14 @@ async def simple_qa_test():
         test_questions = [
             # "吉利为什么要私有化极氪",
             # "极氪2023年第2季度和第三季度分别的研发费用",
-            "极氪 2023 年每个季度的研发费用?",
+            "极氪管理团队在豪华车市场的经验有哪些？",
         ]
 
         session_id = "simple_test_session"
+
+        # 测试模式 (默认 planning)
+        mode = "planning"  # 可以改为 "quick" 切换模式
+        logger.info(f"使用模式: {mode.upper()}")
 
         # 测试每个问题
         for i, test_question in enumerate(test_questions, 1):
@@ -73,23 +78,34 @@ async def simple_qa_test():
             logger.info(f"测试问题 {i}/{len(test_questions)}: {test_question}")
             logger.info("="*60)
 
-            # 调用重构后的接口
-            answer, sub_queries, chat_history = await chat_service.generate_response_async(
+            # 开始计时
+            start_time = time.time()
+
+            # 调用重构后的接口，传入模式
+            answer, chat_history = await chat_service.generate_response_async(
                 question=test_question,
-                session_id=session_id
+                session_id=session_id,
+                mode=mode
             )
+
+            # 结束计时
+            end_time = time.time()
+            elapsed_time = end_time - start_time
 
             # 输出结果
             logger.info("="*60)
             logger.info("测试结果:")
+            logger.info(f"模式: {mode.upper()}")
             logger.info(f"原始问题: {test_question}")
             logger.info(f"最终答案: {answer}")
+            logger.info(f"耗时: {elapsed_time:.2f} 秒")
             logger.info(f"对话历史长度: {len(chat_history.split(chr(10)))}")
             logger.info("="*60)
 
             print("\n" + "="*60)
-            print(f"🎉 测试问题 {i} 完成!")
+            print(f"🎉 测试问题 {i} 完成! (耗时: {elapsed_time:.2f}s)")
             print("="*60)
+            print(f"模式: {mode.upper()}")
             print(f"问题: {test_question}")
             print(f"答案: {answer}")
             print("="*60 + "\n")
