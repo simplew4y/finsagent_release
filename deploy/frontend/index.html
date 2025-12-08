@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinSagent RAG Chat - Gemini Style</title>
+    <style>
+        /* CSS 变量定义 (Gemini 风格颜色) */
+        :root {
+            --color-background: #fff;
+            --color-chat-bg: #f7f9fc;
+            --color-text: #1f1f1f;
+            --color-secondary-text: #5f6368;
+            --color-primary: #1a73e8; /* Google/Gemini Blue */
+            --color-user-bubble: #eaf1fb;
+            --color-assistant-bubble: #f1f3f4;
+            --color-border: #dadce0;
+        }
+
+        /* 基础样式和布局 */
+        body {
+            font-family: 'Google Sans', 'Roboto', Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: var(--color-background);
+            color: var(--color-text);
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        /* 头部导航栏 (模拟) */
+        .header {
+            padding: 16px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--color-border);
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            background-color: var(--color-background);
+            z-index: 1000;
+        }
+        .header-title {
+            font-size: 20px;
+            font-weight: 500;
+            color: var(--color-text);
+        }
+
+        /* 核心内容容器 (居中布局) */
+        .main-content {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            padding-top: 65px; /* 留出头部空间 */
+            padding-bottom: 140px; /* 留出输入框空间 */
+            width: 100%;
+            max-width: 900px; /* 限制聊天区域宽度 */
+            margin: 0 auto; /* 核心居中 */
+        }
+
+        /* 聊天区域 */
+        #chat-container {
+            flex-grow: 1;
+            padding: 20px 0;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            scroll-behavior: smooth;
+        }
+
+        /* 消息行容器 */
+        .message-row {
+            display: flex;
+            padding: 0 0; /* 左右内边距 */
+            width: 100%;
+        }
+
+        .user-row {
+            justify-content: flex-end; /* 用户消息靠右 */
+        }
+
+        .assistant-row {
+            justify-content: center; /* 助手消息居中 */
+        }
+        
+        /* 消息内容区 (限制在 700px 宽度内) */
+        .message-content {
+            display: flex;
+            max-width: 700px; 
+            width: 100%;
+            gap: 15px;
+            align-items: flex-start;
+        }
+        .user-row .message-content {
+            justify-content: flex-end;
+        }
+        .assistant-row .message-content {
+            justify-content: flex-start;
+        }
+
+        /* 👤 头像/图标 */
+        .message-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 16px;
+            flex-shrink: 0;
+        }
+        .user-row .message-icon {
+            background-color: var(--color-primary);
+            color: white;
+            order: 2; /* 放在右侧 */
+        }
+        .assistant-row .message-icon {
+            background-color: #fbbc05; /* Gemini 风格助手图标色 */
+            color: var(--color-text);
+            order: 1;
+        }
+        
+        /* 气泡样式 (扁平化) */
+        .message-bubble {
+            padding: 12px 18px;
+            border-radius: 20px;
+            line-height: 1.6;
+            word-wrap: break-word;
+            white-space: pre-wrap;
+            max-width: 100%;
+            font-size: 16px;
+        }
+
+        .user-row .message-bubble {
+            background-color: var(--color-user-bubble);
+            color: var(--color-text);
+            border-top-right-radius: 4px;
+            order: 1;
+        }
+
+        .assistant-row .message-bubble {
+            background-color: var(--color-assistant-bubble);
+            color: var(--color-text);
+            border-top-left-radius: 4px;
+            order: 2;
+        }
+        
+        /* ⌨️ 底部输入区域 (固定) */
+        #input-area-fixed {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            padding: 15px 0;
+            background-color: var(--color-background);
+            border-top: 1px solid var(--color-border);
+            z-index: 100;
+        }
+        
+        #input-container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 0 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        #input-controls {
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+            padding: 8px 12px;
+            border: 1px solid var(--color-border);
+            border-radius: 25px;
+            background-color: var(--color-background);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); /* 略微抬起效果 */
+        }
+
+        #prompt-input {
+            flex-grow: 1;
+            padding: 5px 0;
+            border: none;
+            font-size: 16px;
+            resize: none;
+            max-height: 150px;
+            overflow-y: auto;
+            outline: none;
+            background-color: transparent;
+        }
+
+        #send-button {
+            background-color: transparent;
+            color: var(--color-primary);
+            border: none;
+            padding: 10px;
+            border-radius: 50%;
+            cursor: pointer;
+            transition: background-color 0.3s;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-shrink: 0;
+        }
+
+        #send-button:hover {
+            background-color: #f1f3f4;
+        }
+        #send-button:disabled {
+            color: var(--color-secondary-text);
+            cursor: not-allowed;
+            background-color: transparent;
+        }
+        
+        /* 切换模式按钮组 */
+        #mode-switch {
+            align-self: flex-end;
+            margin-right: 15px; /* 调整位置 */
+        }
+        .mode-select {
+            padding: 8px 12px;
+            border: 1px solid var(--color-border);
+            border-radius: 18px;
+            background-color: var(--color-background);
+            color: var(--color-secondary-text);
+            font-size: 14px;
+            cursor: pointer;
+            outline: none;
+            appearance: none; /* 移除默认下拉箭头 */
+            background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="%235f6368" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>');
+            background-repeat: no-repeat;
+            background-position: right 8px center;
+            padding-right: 30px;
+            transition: border-color 0.3s;
+        }
+        .mode-select:hover {
+            border-color: var(--color-primary);
+        }
+
+        /* 状态信息/加载动画 */
+        .status-text {
+            text-align: center;
+            color: var(--color-secondary-text);
+            font-size: 14px;
+        }
+        
+        .loading::after {
+            content: '...';
+            display: inline-block;
+            animation: dot-animation 1s infinite step-start;
+        }
+
+        @keyframes dot-animation {
+            0% { content: ''; }
+            33% { content: '.'; }
+            66% { content: '..'; }
+            100% { content: '...'; }
+        }
+        
+        /* 欢迎信息 (居中) */
+        .welcome-message {
+            padding: 50px 20px;
+            text-align: center;
+            color: var(--color-secondary-text);
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            max-width: 600px;
+            margin: 0 auto;
+        }
+        .welcome-message h2 {
+            font-weight: 400;
+            color: var(--color-text);
+            margin-bottom: 10px;
+        }
+        .welcome-message p {
+            margin: 0;
+        }
+        
+        /* 响应式调整 */
+        @media (max-width: 600px) {
+            .header {
+                padding: 12px 16px;
+            }
+            .main-content {
+                padding-top: 55px;
+                padding-bottom: 110px;
+            }
+            .message-row {
+                padding: 0 10px;
+            }
+            .message-bubble {
+                font-size: 15px;
+            }
+            #input-controls {
+                padding: 5px 10px;
+            }
+            #send-button {
+                width: 35px;
+                height: 35px;
+            }
+            .message-icon {
+                width: 28px;
+                height: 28px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="header-title">FinSagent RAG Chat</div>
+        <div style="font-size: 14px; color: var(--color-secondary-text);">Agentic QA Service</div>
+    </div>
+
+    <div class="main-content">
+        <div id="chat-container">
+            <div class="welcome-message" id="initial-message">
+                <h2>与 FinSagent 对话</h2>
+                <p>一个基于 Agentic RAG 的金融知识问答服务。</p>
+                <p>当前模式：<strong id="current-mode-display">Quick (快速)</strong></p>
+            </div>
+            </div>
+    </div>
+
+    <div id="input-area-fixed">
+        <div id="input-container">
+            <div id="mode-switch">
+                <select id="mode-select" class="mode-select" onchange="updateMode(this.value)">
+                    <option value="quick" selected>Quick (快速) RAG</option>
+                    <option value="planning">Planning (规划) RAG</option>
+                </select>
+            </div>
+            <div id="input-controls">
+                <textarea id="prompt-input" rows="1" placeholder="向 FinSagent 提问..." oninput="autoExpand(this)" onkeydown="handleKeydown(event)"></textarea>
+                <button id="send-button" onclick="sendMessage()">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                </button>
+            </div>
+            <div id="status-display" class="status-text"></div>
+        </div>
+    </div>
+
+<script>
+    const API_URL = '/chat'; // ⚠️ 请根据实际部署修改
+    const CHAT_CONTAINER = document.getElementById('chat-container');
+    const PROMPT_INPUT = document.getElementById('prompt-input');
+    const SEND_BUTTON = document.getElementById('send-button');
+    const MODE_SELECT = document.getElementById('mode-select');
+    const STATUS_DISPLAY = document.getElementById('status-display');
+    const INITIAL_MESSAGE = document.getElementById('initial-message');
+    const CURRENT_MODE_DISPLAY = document.getElementById('current-mode-display');
+
+    // 生成一个简单的 session_id
+    const SESSION_ID = 'web_user_' + Math.random().toString(36).substring(2, 10);
+
+    let currentMode = 'quick';
+    let isSending = false;
+
+    // 自动调整输入框高度
+    function autoExpand(field) {
+        field.style.height = 'inherit';
+        const height = field.scrollHeight;
+        field.style.height = `${Math.min(height, 150)}px`;
+    }
+    
+    // 监听 Enter 键发送消息
+    function handleKeydown(event) {
+        if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault(); // 阻止默认换行
+            sendMessage();
+        }
+    }
+
+    // 渲染消息到聊天窗口
+    function renderMessage(role, content) {
+        if (INITIAL_MESSAGE) {
+            INITIAL_MESSAGE.style.display = 'none';
+        }
+        
+        const rowDiv = document.createElement('div');
+        rowDiv.classList.add('message-row', role + '-row');
+        
+        const contentDiv = document.createElement('div');
+        contentDiv.classList.add('message-content');
+
+        const iconDiv = document.createElement('div');
+        iconDiv.classList.add('message-icon');
+        iconDiv.textContent = role === 'user' ? 'U' : 'A';
+        
+        const bubbleDiv = document.createElement('div');
+        bubbleDiv.classList.add('message-bubble');
+        bubbleDiv.textContent = content;
+
+        if (role === 'user') {
+            contentDiv.appendChild(bubbleDiv);
+            contentDiv.appendChild(iconDiv);
+        } else {
+            contentDiv.appendChild(iconDiv);
+            contentDiv.appendChild(bubbleDiv);
+        }
+
+        rowDiv.appendChild(contentDiv);
+        CHAT_CONTAINER.appendChild(rowDiv);
+        
+        // 滚动到底部
+        CHAT_CONTAINER.scrollTop = CHAT_CONTAINER.scrollHeight;
+    }
+
+    // 更新模式和 UI
+    window.updateMode = function(mode) {
+        currentMode = mode;
+        const modeText = mode === 'quick' ? 'Quick (快速)' : 'Planning (规划)';
+        CURRENT_MODE_DISPLAY.textContent = modeText;
+        console.log(`Mode switched to: ${currentMode}`);
+    }
+    
+    // 发送消息
+    async function sendMessage() {
+        if (isSending) return;
+        
+        const question = PROMPT_INPUT.value.trim();
+        if (!question) return;
+
+        isSending = true;
+        PROMPT_INPUT.value = ''; 
+        autoExpand(PROMPT_INPUT); 
+        SEND_BUTTON.disabled = true;
+        
+        STATUS_DISPLAY.classList.add('loading');
+        STATUS_DISPLAY.textContent = `(${currentMode} 模式) 正在思考中...`;
+
+        // 1. 渲染用户消息
+        renderMessage('user', question);
+
+        try {
+            const response = await fetch(API_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    question: question,
+                    session_id: SESSION_ID,
+                    mode: currentMode
+                })
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(`API 错误: ${errorData.detail || response.statusText}`);
+            }
+
+            const data = await response.json();
+            
+            // 2. 渲染 AI 响应
+            renderMessage('assistant', data.answer);
+
+        } catch (error) {
+            console.error('发送消息失败:', error);
+            // 3. 渲染错误信息
+            renderMessage('assistant', `抱歉，服务出现问题。请检查后端是否运行正常。\n错误信息: ${error.message}`);
+        } finally {
+            // 4. 清理状态
+            isSending = false;
+            SEND_BUTTON.disabled = false;
+            STATUS_DISPLAY.classList.remove('loading');
+            STATUS_DISPLAY.textContent = '';
+            PROMPT_INPUT.focus();
+        }
+    }
+    
+    // 初始化时确保选择框和状态同步
+    updateMode(MODE_SELECT.value);
+
+</script>
+
+</body>
+</html>
