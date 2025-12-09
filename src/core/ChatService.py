@@ -195,7 +195,7 @@ class ChatService:
         logger.info(f"[Session {session_id}] Starting stream (mode={mode}): {question}")
 
         try:
-            max_iterations = 3 if mode == "quick" else 5
+            max_iterations = 2 if mode == "quick" else 2
 
             initial_state = {
                 "original_query": question,
