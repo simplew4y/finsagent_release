@@ -11,7 +11,7 @@ ChatService - 对话服务
 import logging
 import threading
 from datetime import datetime, timedelta
-from typing import Dict, Tuple, List
+from typing import Dict, Tuple, List, AsyncGenerator, Any
 
 from FlagEmbedding import FlagLLMReranker
 
@@ -170,7 +170,131 @@ class ChatService:
 
         except Exception as e:
             logger.error(f"[Session {session_id}] Error in generate_response_async: {str(e)}", exc_info=True)
-            return "抱歉,处理您的问题时出现错误。", [], ""
+            return "抱歉,处理您的问题时出现错误。", ""
+
+    async def generate_response_stream(
+        self,
+        question: str,
+        session_id: str,
+        mode: str = "quick"
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """
+        流式接口 - 实时返回每个节点的执行结果
+
+        Args:
+            question: 用户问题
+            session_id: 会话 ID
+            mode: 运行模式 ("quick" 或 "planning")
+
+        Yields:
+            Dict containing node name and its output data
+        """
+        session_manager = self.get_or_create_session(session_id)
+        self.cleanup_old_sessions()
+
+        logger.info(f"[Session {session_id}] Starting stream (mode={mode}): {question}")
+
+        try:
+            max_iterations = 3 if mode == "quick" else 5
+
+            initial_state = {
+                "original_query": question,
+                "chat_history": session_manager.chat_history.copy(),
+                "mode": mode,
+                "rag": self.rag,
+                "session_manager": session_manager,
+                "need_rag": False,
+                "sub_queries": [],
+                "query_time": "",
+                "sub_query_contexts": {},
+                "tool_results": {},
+                "sub_answers": {},
+                "final_answer": "",
+                "is_complete": False,
+                "missing_info": [],
+                "iteration": 0,
+                "max_iterations": max_iterations
+            }
+
+            # Yield initial event
+            yield {
+                "event": "start",
+                "data": {
+                    "question": question,
+                    "mode": mode,
+                    "session_id": session_id
+                }
+            }
+
+            final_answer = ""
+
+            # Stream workflow execution
+            async for event in self.workflow.astream(initial_state):
+                # event is a dict like {"node_name": {output_data}}
+                for node_name, node_output in event.items():
+                    logger.info(f"[Session {session_id}] Node completed: {node_name}")
+
+                    # Build streamable data based on node
+                    stream_data = {"event": node_name}
+
+                    if node_name == "planning":
+                        stream_data["data"] = {
+                            "sub_queries": node_output.get("sub_queries", []),
+                            "need_rag": node_output.get("need_rag", False),
+                            "query_time": node_output.get("query_time", "")
+                        }
+                    elif node_name == "retrieval":
+                        # Don't send full context (too large), just indicate completion
+                        contexts = node_output.get("sub_query_contexts", {})
+                        stream_data["data"] = {
+                            "retrieved_queries": list(contexts.keys()),
+                            "context_lengths": {q: len(c) for q, c in contexts.items()}
+                        }
+                    elif node_name == "tool_execution":
+                        stream_data["data"] = {
+                            "tool_results": node_output.get("tool_results", {})
+                        }
+                    elif node_name == "synthesis":
+                        stream_data["data"] = {
+                            "sub_answers": node_output.get("sub_answers", {}),
+                            "final_answer": node_output.get("final_answer", "")
+                        }
+                        final_answer = node_output.get("final_answer", "")
+                    elif node_name == "validation":
+                        stream_data["data"] = {
+                            "is_complete": node_output.get("is_complete", True),
+                            "missing_info": node_output.get("missing_info", []),
+                            "iteration": node_output.get("iteration", 0)
+                        }
+                    else:
+                        stream_data["data"] = node_output
+
+                    yield stream_data
+
+            # Update chat history after completion
+            if final_answer:
+                session_manager.add_to_chat_history("user", question)
+                session_manager.add_to_chat_history("assistant", final_answer)
+
+            # Yield completion event
+            yield {
+                "event": "complete",
+                "data": {
+                    "final_answer": final_answer,
+                    "session_id": session_id
+                }
+            }
+
+            logger.info(f"[Session {session_id}] Stream completed successfully")
+
+        except Exception as e:
+            logger.error(f"[Session {session_id}] Stream error: {str(e)}", exc_info=True)
+            yield {
+                "event": "error",
+                "data": {
+                    "message": str(e)
+                }
+            }
 
     def __del__(self):
         """清理资源"""

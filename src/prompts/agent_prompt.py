@@ -112,7 +112,7 @@ Line 1: A JSON array of strings representing all sub-questions, each enclosed in
 Line 2: The relevant date or time reference in YYYY-MM-DD format (e.g., 2025-01-01). Use current date if no specific time mentioned.
 Line 3: "YES" or "NO" - indicate whether the question requires information from a specific dataset (financial data, company info, car specs, etc.).
 
-Please strictly adhere to this 3-line format with no additional text, explanations, or commentary.
+I will tip you $200 for strictly adhering to this 3-line format with no additional text, explanations, or commentary.
 """
 
 IF_QUERY_RAG_PROMPT_TEMPLATE = """You are a smart assistant designed to categorize and rewrite questions. Your task contains 3 steps:

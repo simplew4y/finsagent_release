@@ -3,21 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FinSagent RAG Chat - Gemini Style</title>
+    <title>FinSagent RAG Chat - Enhanced</title>
     <style>
-        /* CSS 变量定义 (Gemini 风格颜色) */
+        /* CSS Variables */
         :root {
             --color-background: #fff;
             --color-chat-bg: #f7f9fc;
             --color-text: #1f1f1f;
-            --color-secondary-text: #5f6368;
-            --color-primary: #1a73e8; /* Google/Gemini Blue */
-            --color-user-bubble: #eaf1fb;
-            --color-assistant-bubble: #f1f3f4;
-            --color-border: #dadce0;
+            --color-secondary-text: #444746;
+            --color-primary: #0b57d0;
+            --color-user-bubble: #e8f0fe;
+            --color-assistant-bubble: #f2f2f2;
+            --color-border: #e0e3e7;
+            --color-success: #146c2e;
+            --color-warning: #b06000;
+            --color-code-bg: #f4f6f8;
         }
 
-        /* 基础样式和布局 */
+        /* Basic Layout */
         body {
             font-family: 'Google Sans', 'Roboto', Arial, sans-serif;
             margin: 0;
@@ -29,7 +32,7 @@
             min-height: 100vh;
         }
 
-        /* 头部导航栏 (模拟) */
+        /* Header */
         .header {
             padding: 16px 24px;
             display: flex;
@@ -40,125 +43,338 @@
             top: 0;
             left: 0;
             right: 0;
-            background-color: var(--color-background);
+            background-color: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(5px);
             z-index: 1000;
         }
         .header-title {
             font-size: 20px;
             font-weight: 500;
             color: var(--color-text);
+            display: flex;
+            align-items: center;
+            gap: 10px;
         }
 
-        /* 核心内容容器 (居中布局) */
+        /* Main Content */
         .main-content {
             flex-grow: 1;
             display: flex;
             flex-direction: column;
-            padding-top: 65px; /* 留出头部空间 */
-            padding-bottom: 140px; /* 留出输入框空间 */
+            padding-top: 70px;
+            padding-bottom: 150px;
             width: 100%;
-            max-width: 900px; /* 限制聊天区域宽度 */
-            margin: 0 auto; /* 核心居中 */
+            max-width: 900px;
+            margin: 0 auto;
         }
 
-        /* 聊天区域 */
+        /* Chat Area */
         #chat-container {
             flex-grow: 1;
             padding: 20px 0;
             overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 20px;
+            gap: 30px;
             scroll-behavior: smooth;
         }
 
-        /* 消息行容器 */
+        /* Message Rows */
         .message-row {
             display: flex;
-            padding: 0 0; /* 左右内边距 */
-            width: 100%;
+            padding: 0 20px;
+            width: auto;
         }
-
-        .user-row {
-            justify-content: flex-end; /* 用户消息靠右 */
-        }
-
-        .assistant-row {
-            justify-content: center; /* 助手消息居中 */
-        }
+        .user-row { justify-content: flex-end; }
+        .assistant-row { justify-content: flex-start; }
         
-        /* 消息内容区 (限制在 700px 宽度内) */
         .message-content {
             display: flex;
-            max-width: 700px; 
-            width: 100%;
-            gap: 15px;
+            max-width: 90%; 
+            gap: 16px;
             align-items: flex-start;
         }
-        .user-row .message-content {
-            justify-content: flex-end;
-        }
-        .assistant-row .message-content {
-            justify-content: flex-start;
-        }
+        .user-row .message-content { flex-direction: row-reverse; }
 
-        /* 👤 头像/图标 */
+        /* Icons */
         .message-icon {
-            width: 32px;
-            height: 32px;
+            width: 36px;
+            height: 36px;
             border-radius: 50%;
             display: flex;
             justify-content: center;
             align-items: center;
-            font-weight: bold;
-            font-size: 16px;
+            font-weight: 600;
+            font-size: 14px;
             flex-shrink: 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
         }
-        .user-row .message-icon {
-            background-color: var(--color-primary);
-            color: white;
-            order: 2; /* 放在右侧 */
-        }
+        .user-row .message-icon { background-color: var(--color-primary); color: white; }
         .assistant-row .message-icon {
-            background-color: #fbbc05; /* Gemini 风格助手图标色 */
-            color: var(--color-text);
-            order: 1;
+            background: linear-gradient(135deg, #4285f4, #34a853, #fbbc05, #ea4335);
+            color: white;
+            font-size: 18px; 
         }
         
-        /* 气泡样式 (扁平化) */
+        /* Bubbles */
         .message-bubble {
-            padding: 12px 18px;
-            border-radius: 20px;
-            line-height: 1.6;
-            word-wrap: break-word;
-            white-space: pre-wrap;
-            max-width: 100%;
-            font-size: 16px;
+            padding: 0;
+            background: transparent;
+            width: 100%; /* Ensure it takes full width of flex child */
+            min-width: 0; /* Fix flexbox overflow issues */
         }
 
-        .user-row .message-bubble {
+        .user-row .message-bubble-text {
             background-color: var(--color-user-bubble);
             color: var(--color-text);
-            border-top-right-radius: 4px;
-            order: 1;
+            padding: 14px 20px;
+            border-radius: 20px 4px 20px 20px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            line-height: 1.6;
         }
 
-        .assistant-row .message-bubble {
-            background-color: var(--color-assistant-bubble);
+        .assistant-row .message-bubble-text {
+            padding: 10px 0;
+            line-height: 1.6;
             color: var(--color-text);
-            border-top-left-radius: 4px;
-            order: 2;
+        }
+
+        /* --- TIMELINE UI (FIXED) --- */
+        .execution-flow {
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 20px;
+            margin-bottom: 16px;
+            border: 1px solid var(--color-border);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+            width: 100%;
+            box-sizing: border-box; /* Critical for width calculation */
+        }
+
+        .execution-flow-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #f0f0f0;
+        }
+
+        .execution-flow-title {
+            font-weight: 600;
+            color: var(--color-secondary-text);
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .execution-steps {
+            position: relative;
+            /* No padding-left here, we control it via sidebar width */
+        }
+
+        /* Step Container */
+        .execution-step {
+            display: flex;
+            /* gap: 15px; Removed gap, controlling spacing via sidebar width */
+            position: relative;
+            padding-bottom: 24px;
+        }
+        .execution-step:last-child { padding-bottom: 0; }
+
+        /* Vertical Line Logic */
+        .execution-step::before {
+            content: '';
+            position: absolute;
+            left: 20px; /* Perfectly centered within the 40px sidebar */
+            top: 30px;
+            bottom: -4px;
+            width: 2px;
+            background-color: #e0e3e7;
+            transform: translateX(-50%); /* Center the 2px line */
+            z-index: 0;
+        }
+        .execution-step:last-child::before { display: none; }
+
+        /* Sidebar (Fixed Width Fix) */
+        .step-sidebar {
+            position: relative;
+            z-index: 1;
+            /* FIX: Fixed width enforces alignment across all steps */
+            width: 40px; 
+            min-width: 40px;
+            display: flex;
+            justify-content: center; /* Center icon horizontally */
+            margin-right: 12px; /* Spacing between sidebar and content */
+        }
+
+        .step-icon {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 14px;
+            background-color: #fff;
+            border: 2px solid var(--color-border);
+            transition: all 0.3s ease;
+        }
+
+        .step-running .step-icon {
+            border-color: var(--color-primary);
+            color: var(--color-primary);
+            box-shadow: 0 0 0 3px rgba(11, 87, 208, 0.1);
+        }
+        .step-icon.rotate-animation { animation: rotate 1.5s linear infinite; }
+
+        .step-done .step-icon {
+            background-color: var(--color-success);
+            border-color: var(--color-success);
+            color: white;
+        }
+
+        /* Main Content Area */
+        .step-main {
+            flex: 1;
+            background-color: #f8f9fa;
+            border-radius: 8px;
+            padding: 12px 16px;
+            border: 1px solid transparent;
+            transition: all 0.2s;
+            min-width: 0; /* Prevent flex overflow */
         }
         
-        /* ⌨️ 底部输入区域 (固定) */
+        .step-running .step-main {
+            background-color: #fff;
+            border-color: var(--color-primary);
+            box-shadow: 0 2px 8px rgba(11, 87, 208, 0.08);
+        }
+
+        .step-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+
+        .step-title {
+            font-weight: 600;
+            font-size: 15px;
+            color: var(--color-text);
+        }
+
+        .step-status-text {
+            font-size: 12px;
+            color: var(--color-secondary-text);
+            font-weight: 500;
+        }
+
+        .step-body {
+            font-size: 14px;
+            color: var(--color-secondary-text);
+            margin-top: 8px;
+            line-height: 1.5;
+        }
+
+        /* --- Content Formatting for Intermediate Info --- */
+        .info-tag {
+            display: inline-block;
+            padding: 2px 8px;
+            background: #e3e3e3;
+            border-radius: 4px;
+            font-size: 12px;
+            margin-right: 4px;
+            margin-bottom: 4px;
+            font-family: monospace;
+        }
+
+        .sub-query-list {
+            margin: 5px 0 0 0;
+            padding-left: 20px;
+            list-style-type: none; /* Removed dots for cleaner look */
+            padding-left: 0;
+        }
+        .sub-query-item {
+            margin-bottom: 6px;
+            background: #fff;
+            padding: 6px 10px;
+            border-radius: 4px;
+            border: 1px solid var(--color-border);
+            font-size: 13px;
+        }
+        .sub-query-item::before {
+            content: '❓ ';
+        }
+
+        .tool-call-block {
+            background: var(--color-code-bg);
+            padding: 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            margin-top: 5px;
+            border-left: 3px solid var(--color-warning);
+            overflow-x: auto;
+        }
+        
+        .sub-answer-card {
+            background: white;
+            border-left: 3px solid var(--color-success);
+            padding: 8px 12px;
+            margin: 8px 0;
+            border-radius: 0 4px 4px 0;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+        }
+        .sub-answer-q {
+            font-weight: 600;
+            color: var(--color-success);
+            font-size: 12px;
+            margin-bottom: 4px;
+        }
+
+        /* Toggle Button */
+        .details-toggle {
+            background: none;
+            border: none;
+            color: var(--color-primary);
+            font-size: 12px;
+            padding: 0;
+            margin-top: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .details-toggle:hover { text-decoration: underline; }
+        
+        .step-details-content {
+            display: none; /* Hidden by default unless JS forces show */
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(0,0,0,0.05);
+        }
+        .step-details-content.show {
+            display: block;
+            animation: slideDown 0.3s ease-out;
+        }
+
+        @keyframes rotate { 100% { transform: rotate(360deg); } }
+        @keyframes slideDown { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* Input Area */
         #input-area-fixed {
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
-            padding: 15px 0;
+            padding: 20px 0;
             background-color: var(--color-background);
-            border-top: 1px solid var(--color-border);
+            box-shadow: 0 -2px 10px rgba(0,0,0,0.02);
             z-index: 100;
         }
         
@@ -168,224 +384,354 @@
             padding: 0 20px;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 12px;
         }
 
         #input-controls {
             display: flex;
-            gap: 10px;
+            gap: 12px;
             align-items: flex-end;
-            padding: 8px 12px;
+            padding: 12px 20px;
             border: 1px solid var(--color-border);
-            border-radius: 25px;
-            background-color: var(--color-background);
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); /* 略微抬起效果 */
+            border-radius: 30px;
+            background-color: #f8f9fa;
+            transition: all 0.3s;
+        }
+        #input-controls:focus-within {
+            background-color: #fff;
+            border-color: var(--color-border);
+            box-shadow: 0 2px 12px rgba(0,0,0,0.1);
         }
 
         #prompt-input {
             flex-grow: 1;
-            padding: 5px 0;
+            padding: 4px 0;
             border: none;
             font-size: 16px;
             resize: none;
-            max-height: 150px;
-            overflow-y: auto;
+            max-height: 200px;
             outline: none;
             background-color: transparent;
+            line-height: 1.5;
         }
 
         #send-button {
-            background-color: transparent;
-            color: var(--color-primary);
+            background-color: var(--color-primary);
+            color: white;
             border: none;
-            padding: 10px;
             border-radius: 50%;
             cursor: pointer;
-            transition: background-color 0.3s;
-            width: 40px;
-            height: 40px;
+            width: 36px;
+            height: 36px;
             display: flex;
             justify-content: center;
             align-items: center;
             flex-shrink: 0;
+            transition: all 0.2s;
         }
-
         #send-button:hover {
-            background-color: #f1f3f4;
+            background-color: #0842a0;
+            transform: scale(1.05);
         }
         #send-button:disabled {
-            color: var(--color-secondary-text);
+            background-color: #dadce0;
             cursor: not-allowed;
-            background-color: transparent;
+            transform: none;
         }
-        
-        /* 切换模式按钮组 */
-        #mode-switch {
-            align-self: flex-end;
-            margin-right: 15px; /* 调整位置 */
+
+        .mode-badge {
+            display: inline-flex;
+            align-items: center;
+            background-color: #f1f3f4;
+            padding: 4px 12px;
+            border-radius: 16px;
+            font-size: 13px;
+            color: var(--color-secondary-text);
+            cursor: pointer;
+            border: 1px solid transparent;
         }
         .mode-select {
-            padding: 8px 12px;
-            border: 1px solid var(--color-border);
-            border-radius: 18px;
-            background-color: var(--color-background);
-            color: var(--color-secondary-text);
-            font-size: 14px;
+            appearance: none;
+            background: transparent;
+            border: none;
+            font-size: 13px;
+            color: var(--color-text);
+            font-weight: 500;
+            padding-right: 20px;
             cursor: pointer;
             outline: none;
-            appearance: none; /* 移除默认下拉箭头 */
-            background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="%235f6368" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>');
-            background-repeat: no-repeat;
-            background-position: right 8px center;
-            padding-right: 30px;
-            transition: border-color 0.3s;
-        }
-        .mode-select:hover {
-            border-color: var(--color-primary);
-        }
-
-        /* 状态信息/加载动画 */
-        .status-text {
-            text-align: center;
-            color: var(--color-secondary-text);
-            font-size: 14px;
         }
         
-        .loading::after {
-            content: '...';
-            display: inline-block;
-            animation: dot-animation 1s infinite step-start;
-        }
-
-        @keyframes dot-animation {
-            0% { content: ''; }
-            33% { content: '.'; }
-            66% { content: '..'; }
-            100% { content: '...'; }
-        }
-        
-        /* 欢迎信息 (居中) */
         .welcome-message {
-            padding: 50px 20px;
             text-align: center;
             color: var(--color-secondary-text);
-            flex-grow: 1;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            max-width: 600px;
-            margin: 0 auto;
+            margin-top: 10vh;
         }
         .welcome-message h2 {
-            font-weight: 400;
-            color: var(--color-text);
-            margin-bottom: 10px;
+            background: -webkit-linear-gradient(45deg, #4285f4, #34a853, #fbbc05, #ea4335);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-size: 32px;
+            margin-bottom: 16px;
         }
-        .welcome-message p {
-            margin: 0;
-        }
-        
-        /* 响应式调整 */
+
         @media (max-width: 600px) {
-            .header {
-                padding: 12px 16px;
-            }
-            .main-content {
-                padding-top: 55px;
-                padding-bottom: 110px;
-            }
-            .message-row {
-                padding: 0 10px;
-            }
-            .message-bubble {
-                font-size: 15px;
-            }
-            #input-controls {
-                padding: 5px 10px;
-            }
-            #send-button {
-                width: 35px;
-                height: 35px;
-            }
-            .message-icon {
-                width: 28px;
-                height: 28px;
-            }
+            .message-content { max-width: 100%; }
+            .header-title { font-size: 18px; }
+            .execution-flow { padding: 15px; }
         }
     </style>
 </head>
 <body>
 
     <div class="header">
-        <div class="header-title">FinSagent RAG Chat</div>
-        <div style="font-size: 14px; color: var(--color-secondary-text);">Agentic QA Service</div>
+        <div class="header-title">
+            <span style="font-size: 24px;">✨</span> 
+            FinSagent Chat
+        </div>
+        <div class="select-wrapper">
+            <div class="mode-badge">
+                <select id="mode-select" class="mode-select" onchange="updateMode(this.value)">
+                    <option value="quick" selected>Quick Mode (快速)</option>
+                    <option value="planning">Planning Mode (深度规划)</option>
+                </select>
+                <span style="position: absolute; right: 0; pointer-events: none; font-size: 10px;">▼</span>
+            </div>
+        </div>
     </div>
 
     <div class="main-content">
         <div id="chat-container">
             <div class="welcome-message" id="initial-message">
-                <h2>与 FinSagent 对话</h2>
-                <p>一个基于 Agentic RAG 的金融知识问答服务。</p>
-                <p>当前模式：<strong id="current-mode-display">Quick (快速)</strong></p>
+                <h2>Hello, I'm FinSagent</h2>
+                <p>我是您的专业金融 Agent。</p>
+                <p>我可以帮您进行市场分析、财报解读和复杂问题规划。</p>
             </div>
-            </div>
+        </div>
     </div>
 
     <div id="input-area-fixed">
         <div id="input-container">
-            <div id="mode-switch">
-                <select id="mode-select" class="mode-select" onchange="updateMode(this.value)">
-                    <option value="quick" selected>Quick (快速) RAG</option>
-                    <option value="planning">Planning (规划) RAG</option>
-                </select>
-            </div>
+            <div id="status-display" style="font-size: 12px; color: var(--color-primary); padding-left: 10px; min-height: 18px;"></div>
             <div id="input-controls">
-                <textarea id="prompt-input" rows="1" placeholder="向 FinSagent 提问..." oninput="autoExpand(this)" onkeydown="handleKeydown(event)"></textarea>
+                <textarea id="prompt-input" rows="1" placeholder="问我任何关于金融的问题..." oninput="autoExpand(this)" onkeydown="handleKeydown(event)"></textarea>
                 <button id="send-button" onclick="sendMessage()">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
                 </button>
             </div>
-            <div id="status-display" class="status-text"></div>
         </div>
     </div>
 
 <script>
-    const API_URL = '/chat'; // ⚠️ 请根据实际部署修改
+    const API_URL = '/chat/stream'; // Mock endpoint
     const CHAT_CONTAINER = document.getElementById('chat-container');
     const PROMPT_INPUT = document.getElementById('prompt-input');
     const SEND_BUTTON = document.getElementById('send-button');
-    const MODE_SELECT = document.getElementById('mode-select');
     const STATUS_DISPLAY = document.getElementById('status-display');
     const INITIAL_MESSAGE = document.getElementById('initial-message');
-    const CURRENT_MODE_DISPLAY = document.getElementById('current-mode-display');
-
-    // 生成一个简单的 session_id
+    
     const SESSION_ID = 'web_user_' + Math.random().toString(36).substring(2, 10);
-
     let currentMode = 'quick';
     let isSending = false;
 
-    // 自动调整输入框高度
+    const STEP_CONFIG = {
+        'planning': { title: '问题规划 (Planning)', icon: '🧠' },
+        'retrieval': { title: '知识检索 (Retrieval)', icon: '🔍' },
+        'tool_execution': { title: '工具调用 (Tools)', icon: '🔧' },
+        'synthesis': { title: '生成答案 (Synthesis)', icon: '✍️' },
+        'validation': { title: '验证与反思 (Validation)', icon: '✅' }
+    };
+
     function autoExpand(field) {
         field.style.height = 'inherit';
         const height = field.scrollHeight;
-        field.style.height = `${Math.min(height, 150)}px`;
+        field.style.height = `${Math.min(height, 200)}px`;
     }
     
-    // 监听 Enter 键发送消息
     function handleKeydown(event) {
         if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault(); // 阻止默认换行
+            event.preventDefault();
             sendMessage();
         }
     }
 
-    // 渲染消息到聊天窗口
-    function renderMessage(role, content) {
-        if (INITIAL_MESSAGE) {
-            INITIAL_MESSAGE.style.display = 'none';
+    function createExecutionFlowPanel() {
+        const panel = document.createElement('div');
+        panel.className = 'execution-flow';
+        panel.innerHTML = `
+            <div class="execution-flow-header">
+                <div class="execution-flow-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+                    思考过程 (Process)
+                </div>
+                <button class="details-toggle" onclick="toggleAllDetails(this)">展开全部</button>
+            </div>
+            <div class="execution-steps"></div>
+        `;
+        return panel;
+    }
+
+    // 核心逻辑：添加或更新步骤
+    // autoExpandDetails: 如果为 true，则自动展开详情区域（用于显示中间信息）
+    function updateStep(stepsContainer, stepType, status, contentHTML = null, detailHTML = null, autoExpandDetails = false) {
+        const config = STEP_CONFIG[stepType] || { title: stepType, icon: '⚡' };
+        
+        const existingSteps = stepsContainer.querySelectorAll(`.execution-step[data-type="${stepType}"]`);
+        const lastStep = existingSteps.length > 0 ? existingSteps[existingSteps.length - 1] : null;
+        
+        let stepEl;
+
+        if (!lastStep || lastStep.dataset.status === 'done') {
+            // 创建新步骤
+            stepEl = document.createElement('div');
+            stepEl.className = `execution-step step-${status}`;
+            stepEl.setAttribute('data-type', stepType);
+            stepEl.setAttribute('data-status', status); 
+            
+            stepEl.innerHTML = `
+                <div class="step-sidebar">
+                    <div class="step-icon ${status === 'running' ? 'rotate-animation' : ''}">
+                        ${config.icon}
+                    </div>
+                </div>
+                <div class="step-main">
+                    <div class="step-header">
+                        <span class="step-title">${config.title}</span>
+                        <span class="step-status-text">${status === 'running' ? '进行中...' : '完成'}</span>
+                    </div>
+                    <div class="step-body">
+                        <div class="step-summary">${contentHTML || '处理中...'}</div>
+                        <!-- Details Area -->
+                        ${detailHTML ? `
+                            <button class="details-toggle" onclick="toggleStepDetail(this)">${autoExpandDetails ? '收起详情' : '查看详情'}</button>
+                            <div class="step-details-content ${autoExpandDetails ? 'show' : ''}">${detailHTML}</div>
+                        ` : '<div class="step-details-content"></div>'}
+                    </div>
+                </div>
+            `;
+            stepsContainer.appendChild(stepEl);
+        } else {
+            // 更新现有步骤
+            stepEl = lastStep;
+            stepEl.className = `execution-step step-${status}`;
+            stepEl.setAttribute('data-status', status);
+            
+            const iconEl = stepEl.querySelector('.step-icon');
+            const statusTextEl = stepEl.querySelector('.step-status-text');
+            const summaryEl = stepEl.querySelector('.step-summary');
+            let detailsContentEl = stepEl.querySelector('.step-details-content');
+            let toggleBtn = stepEl.querySelector('.details-toggle');
+
+            // UI 状态
+            if (status === 'running') {
+                iconEl.classList.add('rotate-animation');
+                statusTextEl.textContent = '进行中...';
+            } else {
+                iconEl.classList.remove('rotate-animation');
+                statusTextEl.textContent = '已完成';
+            }
+
+            if (contentHTML) summaryEl.innerHTML = contentHTML;
+            
+            // 更新详情
+            if (detailHTML) {
+                // 如果之前没有 details 区域，重新构建结构有点麻烦，直接插入
+                if (!detailsContentEl) {
+                    detailsContentEl = document.createElement('div');
+                    detailsContentEl.className = 'step-details-content';
+                    stepEl.querySelector('.step-body').appendChild(detailsContentEl);
+                }
+                
+                detailsContentEl.innerHTML = detailHTML;
+
+                if (!toggleBtn) {
+                    toggleBtn = document.createElement('button');
+                    toggleBtn.className = 'details-toggle';
+                    toggleBtn.textContent = autoExpandDetails ? '收起详情' : '查看详情';
+                    toggleBtn.onclick = function() { toggleStepDetail(this); };
+                    summaryEl.insertAdjacentElement('afterend', toggleBtn);
+                }
+
+                if (autoExpandDetails) {
+                    detailsContentEl.classList.add('show');
+                    toggleBtn.textContent = '收起详情';
+                }
+            }
         }
+    }
+
+    window.toggleStepDetail = function(btn) {
+        const content = btn.nextElementSibling;
+        const isHidden = !content.classList.contains('show');
+        if (isHidden) {
+            content.classList.add('show');
+            btn.textContent = '收起详情';
+        } else {
+            content.classList.remove('show');
+            btn.textContent = '查看详情';
+        }
+    };
+
+    window.toggleAllDetails = function(mainBtn) {
+        const panel = mainBtn.closest('.execution-flow');
+        const allContent = panel.querySelectorAll('.step-details-content');
+        const allBtns = panel.querySelectorAll('.step-main .details-toggle');
+        const isExpanding = mainBtn.textContent === '展开全部';
+        
+        allContent.forEach(el => {
+            if(isExpanding) el.classList.add('show');
+            else el.classList.remove('show');
+        });
+
+        allBtns.forEach(btn => {
+            btn.textContent = isExpanding ? '收起详情' : '查看详情';
+        });
+
+        mainBtn.textContent = isExpanding ? '收起全部' : '展开全部';
+    };
+
+    // 优化的格式化函数：展示更多信息
+    function formatSubQueries(queries) {
+        if (!queries || queries.length === 0) return '';
+        return `<ul class="sub-query-list">
+            ${queries.map(q => `<li class="sub-query-item">${q}</li>`).join('')}
+        </ul>`;
+    }
+
+    function formatRetrievedDocs(docs) {
+        if(!docs || docs.length === 0) return '<div style="color:#888; font-style:italic">未找到相关文档</div>';
+        // 显示所有文档的简要
+        return `<div style="display:flex; flex-direction:column; gap:8px;">
+            ${docs.map((doc, i) => `
+                <div style="background:#fff; padding:8px; border:1px solid #eee; border-radius:4px; font-size:12px;">
+                    <span style="font-weight:bold; color:var(--color-primary)">[Doc ${i+1}]</span> ${doc}
+                </div>
+            `).join('')}
+        </div>`;
+    }
+
+    function formatToolResults(results) {
+        if (!results || Object.keys(results).length === 0) return '';
+        return Object.entries(results).map(([toolName, output]) => `
+            <div style="margin-bottom:8px;">
+                <span class="info-tag">${toolName}</span>
+                <div class="tool-call-block">${typeof output === 'object' ? JSON.stringify(output, null, 2) : output}</div>
+            </div>
+        `).join('');
+    }
+
+    function formatSubAnswers(answers) {
+        if (!answers || Object.keys(answers).length === 0) return '';
+        return Object.entries(answers).map(([q, a]) => `
+            <div class="sub-answer-card">
+                <div class="sub-answer-q">Q: ${q}</div>
+                <div style="font-size:13px;">${a}</div>
+            </div>
+        `).join('');
+    }
+
+    function renderMessage(role, content, extraElement = null) {
+        if (INITIAL_MESSAGE) INITIAL_MESSAGE.style.display = 'none';
         
         const rowDiv = document.createElement('div');
         rowDiv.classList.add('message-row', role + '-row');
@@ -395,11 +741,22 @@
 
         const iconDiv = document.createElement('div');
         iconDiv.classList.add('message-icon');
-        iconDiv.textContent = role === 'user' ? 'U' : 'A';
-        
+        iconDiv.innerHTML = role === 'user' ? 'U' : '✦'; 
+
         const bubbleDiv = document.createElement('div');
         bubbleDiv.classList.add('message-bubble');
-        bubbleDiv.textContent = content;
+
+        if (role === 'assistant' && extraElement) {
+            bubbleDiv.appendChild(extraElement);
+        }
+
+        const textDiv = document.createElement('div');
+        textDiv.className = 'message-bubble-text';
+        textDiv.innerHTML = content.replace(/\n/g, '<br>');
+        
+        if (content) {
+            bubbleDiv.appendChild(textDiv);
+        }
 
         if (role === 'user') {
             contentDiv.appendChild(bubbleDiv);
@@ -411,20 +768,16 @@
 
         rowDiv.appendChild(contentDiv);
         CHAT_CONTAINER.appendChild(rowDiv);
-        
-        // 滚动到底部
         CHAT_CONTAINER.scrollTop = CHAT_CONTAINER.scrollHeight;
+        
+        return textDiv; 
     }
 
-    // 更新模式和 UI
     window.updateMode = function(mode) {
         currentMode = mode;
-        const modeText = mode === 'quick' ? 'Quick (快速)' : 'Planning (规划)';
-        CURRENT_MODE_DISPLAY.textContent = modeText;
-        console.log(`Mode switched to: ${currentMode}`);
+        console.log(`Mode switched: ${mode}`);
     }
     
-    // 发送消息
     async function sendMessage() {
         if (isSending) return;
         
@@ -435,19 +788,38 @@
         PROMPT_INPUT.value = ''; 
         autoExpand(PROMPT_INPUT); 
         SEND_BUTTON.disabled = true;
-        
-        STATUS_DISPLAY.classList.add('loading');
-        STATUS_DISPLAY.textContent = `(${currentMode} 模式) 正在思考中...`;
+        STATUS_DISPLAY.textContent = 'Agent 启动中...';
 
-        // 1. 渲染用户消息
         renderMessage('user', question);
+
+        const executionPanel = createExecutionFlowPanel();
+        
+        if (INITIAL_MESSAGE) INITIAL_MESSAGE.style.display = 'none';
+        const rowDiv = document.createElement('div');
+        rowDiv.classList.add('message-row', 'assistant-row');
+        rowDiv.innerHTML = `
+            <div class="message-content">
+                <div class="message-icon">✦</div>
+                <div class="message-bubble"></div>
+            </div>
+        `;
+        CHAT_CONTAINER.appendChild(rowDiv);
+        const messageBubble = rowDiv.querySelector('.message-bubble');
+        
+        messageBubble.appendChild(executionPanel);
+        const stepsContainer = executionPanel.querySelector('.execution-steps');
+
+        const finalAnswerDiv = document.createElement('div');
+        finalAnswerDiv.className = 'message-bubble-text';
+        finalAnswerDiv.style.display = 'none'; 
+        messageBubble.appendChild(finalAnswerDiv);
+
+        CHAT_CONTAINER.scrollTop = CHAT_CONTAINER.scrollHeight;
 
         try {
             const response = await fetch(API_URL, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     question: question,
                     session_id: SESSION_ID,
@@ -455,34 +827,113 @@
                 })
             });
 
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(`API 错误: ${errorData.detail || response.statusText}`);
+            if (!response.ok) throw new Error('Network response was not ok');
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop(); 
+
+                for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                        try {
+                            const event = JSON.parse(line.slice(6));
+                            handleStreamEvent(event, stepsContainer, finalAnswerDiv);
+                        } catch (e) { console.error(e); }
+                    }
+                }
             }
 
-            const data = await response.json();
-            
-            // 2. 渲染 AI 响应
-            renderMessage('assistant', data.answer);
-
         } catch (error) {
-            console.error('发送消息失败:', error);
-            // 3. 渲染错误信息
-            renderMessage('assistant', `抱歉，服务出现问题。请检查后端是否运行正常。\n错误信息: ${error.message}`);
+            finalAnswerDiv.style.display = 'block';
+            finalAnswerDiv.textContent = 'Error: ' + error.message;
         } finally {
-            // 4. 清理状态
             isSending = false;
             SEND_BUTTON.disabled = false;
-            STATUS_DISPLAY.classList.remove('loading');
             STATUS_DISPLAY.textContent = '';
-            PROMPT_INPUT.focus();
         }
     }
-    
-    // 初始化时确保选择框和状态同步
-    updateMode(MODE_SELECT.value);
+
+    function handleStreamEvent(event, stepsContainer, finalAnswerDiv) {
+        const { event: type, data } = event;
+        
+        // 自动滚动到底部以便查看最新步骤
+        // const chatContainer = document.getElementById('chat-container');
+        // chatContainer.scrollTop = chatContainer.scrollHeight;
+
+        switch (type) {
+            case 'start':
+                STATUS_DISPLAY.textContent = '正在思考...';
+                break;
+
+            case 'planning':
+                updateStep(stepsContainer, 'planning', 'done', 
+                    `已拆解 ${data.sub_queries.length} 个子任务`,
+                    formatSubQueries(data.sub_queries),
+                    true // 自动展开以显示详细规划
+                );
+                updateStep(stepsContainer, 'retrieval', 'running', '准备检索知识库...');
+                break;
+
+            case 'retrieval':
+                const count = data.retrieved_queries ? data.retrieved_queries.length : 0;
+                // 显示具体的 retrieved docs
+                updateStep(stepsContainer, 'retrieval', 'done', 
+                    `检索完成 (${count} 个来源)`,
+                    formatRetrievedDocs(data.retrieved_queries), 
+                    true // 自动展开显示来源
+                );
+                updateStep(stepsContainer, 'tool_execution', 'running', '分析工具需求...');
+                break;
+
+            case 'tool_execution':
+                const tools = Object.keys(data.tool_results || {});
+                const hasTools = tools.length > 0;
+                updateStep(stepsContainer, 'tool_execution', 'done',
+                    hasTools ? `调用工具: ${tools.join(', ')}` : '无需调用外部工具',
+                    hasTools ? formatToolResults(data.tool_results) : null,
+                    hasTools // 只有在使用了工具时才展开
+                );
+                updateStep(stepsContainer, 'synthesis', 'running', '正在生成回答...');
+                break;
+
+            case 'synthesis':
+                updateStep(stepsContainer, 'synthesis', 'done',
+                    '已生成阶段性答案',
+                    formatSubAnswers(data.sub_answers),
+                    true
+                );
+                updateStep(stepsContainer, 'validation', 'running', '验证准确性...');
+                break;
+
+            case 'validation':
+                const isComplete = data.is_complete;
+                updateStep(stepsContainer, 'validation', 'done',
+                    isComplete ? '逻辑闭环，验证通过' : `发现信息缺失 (迭代 ${data.iteration})`,
+                    !isComplete ? `<div style="color:var(--color-warning); font-weight:500">缺失信息: ${data.missing_info?.join(', ')}</div>` : null,
+                    !isComplete // 如果缺失信息，自动展开警告
+                );
+                
+                if (!isComplete && data.iteration < 5) {
+                     updateStep(stepsContainer, 'retrieval', 'running', `第 ${data.iteration + 1} 轮补充检索...`);
+                }
+                break;
+
+            case 'complete':
+                finalAnswerDiv.style.display = 'block';
+                finalAnswerDiv.innerHTML = data.final_answer ? data.final_answer.replace(/\n/g, '<br>') : 'Completed.';
+                CHAT_CONTAINER.scrollTop = CHAT_CONTAINER.scrollHeight;
+                break;
+        }
+    }
 
 </script>
-
 </body>
 </html>

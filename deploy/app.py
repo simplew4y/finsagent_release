@@ -7,11 +7,13 @@ import os
 import sys
 import yaml
 import logging
+import json
 from typing import Optional
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from fastapi.staticfiles import StaticFiles
@@ -183,7 +185,7 @@ async def chat(request: ChatRequest):
         logger.info(f"收到请求 - Session: {request.session_id}, Mode: {request.mode}, Question: {request.question}")
 
         # 调用 ChatService
-        answer, _, _ = await chat_service.generate_response_async(
+        answer, _ = await chat_service.generate_response_async(
             question=request.question,
             session_id=request.session_id,
             mode=request.mode
@@ -200,6 +202,58 @@ async def chat(request: ChatRequest):
     except Exception as e:
         logger.error(f"处理请求失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest):
+    """
+    流式聊天接口 - 实时返回执行流程
+
+    使用 Server-Sent Events (SSE) 格式返回:
+    - start: 开始处理
+    - planning: 问题分解结果 (sub_queries)
+    - retrieval: 检索完成
+    - tool_execution: 工具调用结果
+    - synthesis: 子问题答案和最终答案
+    - validation: 验证结果
+    - complete: 处理完成
+    - error: 错误信息
+    """
+    if chat_service is None:
+        raise HTTPException(status_code=503, detail="Chat service not initialized")
+
+    if request.mode not in ["quick", "planning"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid mode: {request.mode}. Must be 'quick' or 'planning'"
+        )
+
+    logger.info(f"收到流式请求 - Session: {request.session_id}, Mode: {request.mode}, Question: {request.question}")
+
+    async def event_generator():
+        try:
+            async for event in chat_service.generate_response_stream(
+                question=request.question,
+                session_id=request.session_id,
+                mode=request.mode
+            ):
+                # SSE format: "data: {json}\n\n"
+                event_data = json.dumps(event, ensure_ascii=False)
+                yield f"data: {event_data}\n\n"
+        except Exception as e:
+            logger.error(f"流式处理失败: {e}", exc_info=True)
+            error_event = json.dumps({"event": "error", "data": {"message": str(e)}}, ensure_ascii=False)
+            yield f"data: {error_event}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # Disable nginx buffering
+        }
+    )
 
 
 @app.get("/sessions/{session_id}/history")
