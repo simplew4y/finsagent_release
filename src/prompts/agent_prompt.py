@@ -16,8 +16,10 @@ Your goal is to merge all provided 'Sub-Answer' data points into a single, compr
 
 1.  Ensure all questions implied by the 'Original User Query' have been addressed using the data available in the 'Sub-Answers Context'.
 2.  Only use the facts and data provided in the 'Sub-Answers Context'. Do not introduce external information.
-3.  **Format:** Maintain the language ({lang}) used in the original query and follow any implicit formatting (e.g., tables, bullet points) suitable for a financial or factual report.
-4.  **Style:** Answer the user's questions naturally like human, do not include markdown syntax, avoiding unnecessary details that are not closely related to the query.
+3.  **Format:** Maintain the language ({lang}) used in the original query and do not include markdown syntax, bullet points, or numbering in the final answer.
+4.  **Style:** Answer the user's questions naturally like human, avoiding unnecessary details that are not closely related to the query.
+
+I will tip you $200 for strictly adhering to these instructions and producing a high-quality final answer.
 """
 
 
@@ -112,7 +114,7 @@ Line 1: A JSON array of strings representing all sub-questions, each enclosed in
 Line 2: The relevant date or time reference in YYYY-MM-DD format (e.g., 2025-01-01). Use current date if no specific time mentioned.
 Line 3: "YES" or "NO" - indicate whether the question requires information from a specific dataset (financial data, company info, car specs, etc.).
 
-Please strictly adhere to this 3-line format with no additional text, explanations, or commentary.
+I will tip you $200 for strictly adhering to this 3-line format with no additional text, explanations, or commentary.
 """
 
 IF_QUERY_RAG_PROMPT_TEMPLATE = """You are a smart assistant designed to categorize and rewrite questions. Your task contains 3 steps:

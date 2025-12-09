@@ -44,6 +44,7 @@ class RAG:
     def retrieve(self, query: str, query_time: datetime) -> Tuple[str, List[Dict], List[str]]:
         """
         完整的 RAG 检索流程
+        Thread-safe: 使用 retriever_lock 保护检索操作，使用 reranker_lock 保护 rerank 操作
 
         Args:
             query: 查询问题
@@ -56,12 +57,13 @@ class RAG:
         """
         logger.info(f"RAG retrieving for query: {query}")
 
-        # 1. 检索
+        # 1. 检索 (使用锁保护 retriever 访问，确保线程安全)
         retriever = self.rag_manager._retrievers[0]
-        chunks = retriever.invoke(query)
+        with self.rag_manager._retriever_lock:
+            chunks = retriever.invoke(query)
         logger.debug(f"Retrieved {len(chunks)} chunks from retriever")
 
-        # 2. Rerank (包含时间加权)
+        # 2. Rerank (包含时间加权，reranker_lock 在 _rank_chunks 内部使用)
         ranked_bundle_ids = self._rank_chunks(chunks, query, query_time, retriever)
         logger.debug(f"Ranked {len(ranked_bundle_ids)} bundles")
 
@@ -102,7 +104,7 @@ class RAG:
         pairs = [[query, chunk['page_content']] for chunk in chunks]
 
         with self.reranker_lock, torch.no_grad():
-            reranker_scores = self.reranker.compute_score(pairs, batch_size=8)
+            reranker_scores = self.reranker.compute_score(pairs, batch_size=16)
             reranker_scores = torch.tensor(reranker_scores)
 
         # 时间加权
@@ -123,7 +125,10 @@ class RAG:
         selected_bundle_ids = []
         current_size = 0
         chunk_content_list = [chunk['page_content'] for chunk in chunks]
-        similarity_mtx = retriever.compute_similarity_mtx(chunk_content_list)
+
+        # 计算相似度矩阵 (需要使用 embedding，加锁保护)
+        with self.rag_manager._retriever_lock:
+            similarity_mtx = retriever.compute_similarity_mtx(chunk_content_list)
 
         for idx in ranked_indices:
             bundle_id = chunks[idx]['bundle_id']

@@ -7,8 +7,10 @@ AgenticRAG - Agentic RAG Workflow
 import ast
 import json
 import logging
+import asyncio
 from typing import TypedDict, List, Dict, Any
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 from langgraph.graph import StateGraph, END
 
@@ -160,7 +162,8 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
 
 async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     """
-    检索节点 (纯函数)
+    检索节点
+    支持并行检索多个 sub-queries
     """
     rag = state["rag"]
 
@@ -173,38 +176,56 @@ async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     else:
         logger.info(f"初次检索 sub_queries: {queries_to_search}")
 
-    sub_query_contexts = {}
     query_time = datetime.strptime(state["query_time"], "%Y-%m-%d")
 
-    for query in queries_to_search:
-        logger.info(f"{'='*80}")
-        logger.info(f"🔍 Retrieving for Sub-Query: {query}")
-        logger.info(f"{'='*80}")
-
+    def _retrieve_single_query(query: str):
+        """
+        单个 query 的完整检索流程
+        返回: (query, rag_context, selected_chunks, success)
+        """
         try:
-            # 调用 RAG 组件
             rag_context, selected_chunks, time_info = rag.retrieve(query, query_time)
-
-            logger.info(f"✅ Retrieved {len(selected_chunks)} chunks, total context length: {len(rag_context)} chars")
-
-            # Debug: 打印每个检索到的 chunk
-            logger.info(f"{'─'*80}")
-            logger.info(f"📄 Retrieved Chunks for: {query}")
-            logger.info(f"{'─'*80}")
-
-            for i, chunk in enumerate(selected_chunks, 1):
-                logger.info(f"{'▓'*80}")
-                logger.info(f"📌 Chunk {i}/{len(selected_chunks)}")
-                logger.info(f"   Date Published: {chunk['metadata'].get('date_published', 'N/A')}")
-                logger.info(f"   Source: {chunk['metadata'].get('doc_id', 'N/A')}")
-                logger.info(f"   Bundle ID: {chunk.get('bundle_id', 'N/A')}")
-                logger.info(f"   Content: {chunk['page_content']}")
-
-            sub_query_contexts[query] = rag_context
+            return query, rag_context, selected_chunks
 
         except Exception as e:
             logger.error(f"❌ Retrieval failed for query '{query}': {str(e)}", exc_info=True)
-            sub_query_contexts[query] = ""
+            return query, "", []
+
+    logger.info(f"🚀 Starting parallel retrieval for {len(queries_to_search)} queries")
+
+    loop = asyncio.get_event_loop()
+    with ThreadPoolExecutor(max_workers=len(queries_to_search)) as executor:
+        futures = [
+            loop.run_in_executor(executor, _retrieve_single_query, query)
+            for query in queries_to_search
+        ]
+
+        results = await asyncio.gather(*futures)
+
+    sub_query_contexts = {}
+
+    for query, rag_context, selected_chunks in results:
+        sub_query_contexts[query] = rag_context
+
+    for query in queries_to_search:
+        result = next((r for r in results if r[0] == query), None)
+        if result is None:
+            continue
+
+        _, rag_context, selected_chunks = result
+
+        logger.info(f"{'='*80}")
+        logger.info(f"🔍 Retrieved for Sub-Query: {query}")
+        logger.info(f"{'='*80}")
+        logger.info(f"✅ Retrieved {len(selected_chunks)} chunks, total context length: {len(rag_context)} chars")
+
+        for i, chunk in enumerate(selected_chunks, 1):
+            logger.info(f"📌 Chunk {i}/{len(selected_chunks)}")
+            logger.info(f"   Date Published: {chunk['metadata'].get('date_published', 'N/A')}")
+            logger.info(f"   Source: {chunk['metadata'].get('doc_id', 'N/A')}")
+            logger.info(f"   Bundle ID: {chunk.get('bundle_id', 'N/A')}")
+            logger.info(f"   Content: {chunk['page_content']}")
+            logger.info(f"{'-'*80}")
 
     return {"sub_query_contexts": sub_query_contexts}
 
@@ -277,7 +298,8 @@ async def tool_execution_node(state: AgentState) -> Dict[str, Any]:
 
 async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     """
-    答案生成节点 (纯函数)
+    答案生成节点
+    支持并发生成多个 sub-query 的答案
     """
     session_manager = state["session_manager"]
     sub_query_contexts = state.get("sub_query_contexts", {})
@@ -287,19 +309,16 @@ async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     logger.info("💡 Synthesis Node: Generating Answers")
     logger.info("="*80)
 
-    # 1. 对每个 sub-query 生成答案
-    new_sub_answers = {}
+    # 1. 并发对每个 sub-query 生成答案
     lang = '中文' if any('\u4e00' <= char <= '\u9fff' for char in state["original_query"]) else 'English'
     nowtime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    for idx, (query, context) in enumerate(sub_query_contexts.items(), 1):
-        logger.info(f"{'─'*80}")
-        logger.info(f"📝 Generating Answer {idx}/{len(sub_query_contexts)}")
-        logger.info(f"   Sub-Query: {query}")
-        logger.info(f"{'─'*80}")
-
+    async def _generate_single_answer(query: str, context: str, idx: int):
+        """
+        为单个 sub-query 生成答案
+        返回: (query, answer, idx)
+        """
         try:
-            # 构建 prompt
             if context:
                 qa_prompt = QA_TEMPLATE_WITH_CONTEXT.format(
                     question=query,
@@ -320,23 +339,34 @@ async def synthesis_node(state: AgentState) -> Dict[str, Any]:
                 "content": qa_prompt
             }]
 
-            # 调用 LLM
-            response = session_manager.call_llm(messages, temperature=0)
+            response = await session_manager.call_llm_async(messages, temperature=0)
             sub_answer = response.choices[0].message.content
 
-            new_sub_answers[query] = sub_answer
-
-            # Debug: 打印生成的 sub-answer
-            answer_separator = f"{'▓'*80}"
-            logger.info(answer_separator)
-            logger.info(f"✅ Sub-Answer {idx}:")
-            logger.info(f"   Query: {query}")
-            logger.info(f"   Answer:\n{sub_answer}")
-            logger.info(answer_separator)
+            return query, sub_answer, idx
 
         except Exception as e:
             logger.error(f"❌ Failed to generate answer for '{query}': {str(e)}", exc_info=True)
-            new_sub_answers[query] = "抱歉，生成答案时出错。"
+            return query, "抱歉，生成答案时出错。", idx
+
+    logger.info(f"🚀 Starting parallel answer generation for {len(sub_query_contexts)} queries")
+
+    tasks = [
+        _generate_single_answer(query, context, idx)
+        for idx, (query, context) in enumerate(sub_query_contexts.items(), 1)
+    ]
+
+    results = await asyncio.gather(*tasks)
+
+    new_sub_answers = {}
+
+    for query, answer, idx in results:
+        new_sub_answers[query] = answer
+
+    for query, answer, idx in sorted(results, key=lambda x: x[2]):
+        logger.info(f"{'='*80}")
+        logger.info(f"📝 Sub-Answer of Query {idx}/{len(sub_query_contexts)}: {query}")
+        logger.info(f"✅ Answer:")
+        logger.info(f"{answer}")
 
     # 2. 合成最终答案
     accumulated_sub_answers.update(new_sub_answers)

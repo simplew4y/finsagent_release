@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-简单的 Agentic RAG QA 测试 (重构后版本)
+简单的 Agentic RAG QA 测试
 """
 
 import os
@@ -36,7 +36,7 @@ def load_config():
         return None
 
 async def simple_qa_test():
-    """简单的QA测试 (重构后版本)"""
+    """简单的QA测试"""
 
     # 加载配置
     config = load_config()
@@ -69,7 +69,7 @@ async def simple_qa_test():
         session_id = "simple_test_session"
 
         # 测试模式 (默认 planning)
-        mode = "planning"  # 可以改为 "quick" 切换模式
+        mode = "quick"  # 切换 "quick" / "planning"
         logger.info(f"使用模式: {mode.upper()}")
 
         # 测试每个问题
@@ -120,5 +120,5 @@ async def simple_qa_test():
         traceback.print_exc()
 
 if __name__ == "__main__":
-    print("🚀 开始 Agentic RAG 简单测试 (重构后版本)...")
+    print("🚀 开始 Agentic RAG 简单测试...")
     asyncio.run(simple_qa_test())

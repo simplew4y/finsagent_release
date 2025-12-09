@@ -1,6 +1,7 @@
 import os
 import yaml
 import logging
+import threading
 logger = logging.getLogger(__name__)
 
 from datetime import datetime
@@ -16,6 +17,7 @@ class RAGManager:
     """Singleton class for managing RAG collections"""
     _collections: Dict[str, Tuple[Chroma, Chroma]] = {}
     _retrievers: List[EnsembleRetriever] = []
+    _retriever_lock = None  # Thread lock for retriever access
 
     _instance = None
     _config = None
@@ -37,9 +39,13 @@ class RAGManager:
         self.embeddings_model_name = config['embeddings_model_name']
         self.batch_size = 5
 
+        # Initialize retriever lock for thread safety
+        self._retriever_lock = threading.Lock()
+        logger.info("Retriever lock initialized for thread-safe access")
+
         # Suppress warnings from GemmaTokenizerFast regarding __call__ method and logits type as below:
-        # [You're using a GemmaTokenizerFast tokenizer. Please note that with a fast tokenizer, using the `__call__` method 
-        # is faster than using a method to encode the text followed by a call to the `pad` method to get a padded encoding. 
+        # [You're using a GemmaTokenizerFast tokenizer. Please note that with a fast tokenizer, using the `__call__` method
+        # is faster than using a method to encode the text followed by a call to the `pad` method to get a padded encoding.
         # Starting from v4.46, the `logits` model output will have the same type as the model (except at train time, where it
         #  will always be FP32)]. -- from terminal
         import transformers
@@ -51,7 +57,7 @@ class RAGManager:
             logger.info("Embedding model loaded successfully.")
             import torch
             logger.warning("Load Embedding model: Max CUDA memory allocated: {} GB".format(torch.cuda.max_memory_allocated() / (1024 * 1024 * 1024)))
-            
+
         except Exception as e:
             logger.error(f"Failed to load embedding model: {e}")
 

@@ -183,7 +183,7 @@ async def chat(request: ChatRequest):
         logger.info(f"收到请求 - Session: {request.session_id}, Mode: {request.mode}, Question: {request.question}")
 
         # 调用 ChatService
-        answer, _, _ = await chat_service.generate_response_async(
+        answer, _ = await chat_service.generate_response_async(
             question=request.question,
             session_id=request.session_id,
             mode=request.mode
