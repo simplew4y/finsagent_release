@@ -1,41 +1,91 @@
 # FinSagent
 
-## 🐶 核心组件
-### RAG
-- `src/core/ChatService.py`
-- `src/core/ChatSessionManager.py`
-- `src/core/RAGManager.py`
-### Agent
-- `src/core/AgenticRAG.py`
-- `src/prompts/agent_prompt.py`
+金融领域 Agentic RAG 系统，支持多轮推理、工具调用和实时流式展示。
+
+## 🚀 快速开始
+
+### 在服务器上测试 / 部署运行
+```bash
+conda activate lotusenv
+cd /path/to/FinSagent
+
+# 运行测试脚本
+python simple_qa_test.py
+
+# 部署
+cd deploy
+bash start.sh
+```
+
+目前有已经部署好的服务，访问 `https://uu310022-afb0-a79a43a1.westd.seetacloud.com:8443/`
+
+### API 接口
+- **流式对话**: `POST /chat/stream` - 实时返回 Agent 执行过程
+- **同步对话**: `POST /chat` - 返回最终答案
+- **会话历史**: `GET /sessions/{session_id}/history` (暂时没有使用)
+- **健康检查**: `GET /health` (暂时没有使用)
+
+### 运行模式
+- **quick**: 快速模式，简单拆解问题，快速检索
+- **planning**: 规划模式，深度思考，多角度分析
+
+## 🏗️ 系统架构
+
+### 核心组件
+```
+src/core/
+├── ChatService.py       # 对话服务入口，多会话管理
+├── SessionManager.py    # 单会话管理，维护对话历史和 LLM Client
+├── AgenticRAG.py        # Agent 工作流定义 (LangGraph)
+├── RAG.py               # RAG 组件，提供检索能力
+└── RAGManager.py        # 向量库管理，支持多 Collection
+```
+
+### 部署组件
+```
+deploy/
+├── app.py               # FastAPI 应用，提供 HTTP API
+├── frontend/            # 简单 Web 前端界面，实时流式展示
+└── start.sh             # 启动脚本
+```
 
 ## 🛠️ 技术栈
-* **LangGraph**: 用于构建状态机和多步迭代的 Agent 工作流。
+- **LangGraph**: 构建状态机和多步迭代的 Agent 工作流
+- **FastAPI**: 提供 RESTful API 和 SSE 流式接口
+- **LangChain**: 向量检索和 LLM 调用
+- **FlagEmbedding**: 向量模型和 Reranker
 
-## 💡 工作流节点及其职责
+## 💡 工作流节点
 
-| 节点名称 | 对应的函数 | 职责描述 | LLM 调用次数 |
+| 节点 | 函数 | 职责 | 并行优化 |
 | :--- | :--- | :--- | :--- |
-| `planning` | `planning_node` | **问题分解与初始化。** 决定是否需要 RAG，并将用户原始问题拆解为具体的**子问题**（`sub_queries`）。设置迭代次数。 | 1 次 |
-| `retrieval` | `retrieval_node` | **对子问题执行 RAG 检索。** 根据初始子问题或验证阶段识别的**缺失信息**（`missing_info`）进行检索，获取对应的上下文（`sub_query_contexts`）。 | 看 RAG 需要几次 |
-| `tool_execution` | `tool_execution_node` | **工具调用（TODO）。** 执行如市场数据查询等工具，获取实时数据或额外信息（`tool_results`）。 | NA |
-| `synthesis` | `synthesis_node` | **答案生成与整合。** 先为每个子问题生成答案（`sub_answers`），再基于所有结果和工具信息**合成**最终答案（`final_answer`）。 | N+1 次 (N 个 sub-query 每个一次 + 最终答案生成一次) |
-| `validation` | `validation_node` | **答案质量评估。** 检查最终答案是否完整回答了原始问题。如果不完整，识别出具体的**缺失信息**（`missing_info`）以供下一轮检索。 | 1 次 |
+| `planning` | `planning_node` | 问题分解与模式选择，拆解为子问题 | - |
+| `retrieval` | `retrieval_node` | 并行检索所有子问题的相关文档 | ✓ 子问题并行检索 |
+| `tool_execution` | `tool_execution_node` | 调用外部工具（如股价查询、IPO 信息） | - |
+| `synthesis` | `synthesis_node` | 并行生成子答案，再合成最终答案 | ✓ 子答案并行生成 |
+| `validation` | `validation_node` | 验证答案完整性，识别缺失信息 | - |
 
-### Note
-- `synthesis` 阶段最早实现为基于所有 sub-query 的 chunk 生成最终答案，发现这样做会丢失一些细节，所以决定先生成 sub-answer、保证每个 sub-query 都被精确回答，再基于 sub-answer 生成最终答案。
+### 性能优化
+- **检索并行化**: 多个子问题的向量检索并发执行
+- **生成并行化**: 多个子答案的 LLM 生成并发执行
+- **流式输出**: Agent 执行过程实时推送至前端
 
-## 🧠 Agent 状态记忆存储
+## 🧠 Agent 状态
 
-Agent 在 `AgentState` 中存储和传递信息，包括（目前记忆的实现只支持单轮问答）：
+`AgentState` 定义了工作流中的所有状态变量：
 
-* **`original_query`**: 用户的原始提问。
-* **`sub_queries`**: Planning 阶段分解出的子问题列表。
-* **`sub_query_contexts`**: 每个子问题对应的 RAG 检索结果（上下文）。
-* **`sub_answers`**: 每一轮检索和合成后累积的、每个子问题对应的答案。
-* **`final_answer`**: 当前迭代生成的最终回答。
-* **`missing_info`**: Validation 节点识别出的、需要进一步检索以补充答案的缺失信息列表。
-* **`iteration`**: 当前的循环迭代次数。
+| 字段 | 说明 |
+| :--- | :--- |
+| `original_query` | 用户原始问题 |
+| `mode` | 运行模式（quick/planning） |
+| `sub_queries` | Planning 阶段分解的子问题列表 |
+| `sub_query_contexts` | 每个子问题对应的检索上下文 |
+| `tool_results` | 工具调用结果字典 |
+| `sub_answers` | 每个子问题的答案 |
+| `final_answer` | 最终合成的答案 |
+| `is_complete` | 答案是否完整 |
+| `missing_info` | 缺失信息列表（用于下轮检索） |
+| `iteration` | 当前迭代次数 |
 
-## 🔞 Agent State Diagram
+## 🔞 Agent State Diagram (Planning 模式)
 ![123123](./media/finsagent-state-diagram.png)
