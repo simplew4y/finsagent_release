@@ -15,7 +15,7 @@ import GPUtil
 
 class RAGManager:
     """Singleton class for managing RAG collections"""
-    _collections: Dict[str, Tuple[Chroma, Chroma]] = {}
+    _collections: Dict[str, Tuple[Chroma, Chroma, Chroma]] = {}
     _retrievers: List[EnsembleRetriever] = []
     _retriever_lock = None  # Thread lock for retriever access
 
@@ -69,7 +69,7 @@ class RAGManager:
                 self._retrievers.append(self.create_retriever(top_k, collection, retriever_type="ensemble"))
 
         
-    def create_collection(self, collection_name: str):
+    def create_collection(self, collection_name: str, load_table_chroma: bool = True):
         """Create a new collection with all supported retrievers"""
         if collection_name not in self._collections:
             # Initialize Chroma
@@ -86,13 +86,28 @@ class RAGManager:
                 persist_directory=os.path.join(self._config['persist_directory'], "ts_chroma"),
                 relevance_score_fn="cosine" # l2, ip, cosine
             )
-            self._collections[collection_name] = (chroma, ts_chroma)
+            
+            table_chroma = None
+            if load_table_chroma:
+                try:
+                    table_chroma = Chroma(
+                        collection_name=collection_name,
+                        embedding_function=self.embeddings,
+                        persist_directory=os.path.join(self._config['persist_directory'], "table_chroma"),
+                        relevance_score_fn="cosine" # l2, ip, cosine
+                    )
+                    logger.info(f"Loaded table_chroma for collection {collection_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to load table_chroma for {collection_name}: {e}. Table retrieval will be disabled.")
+                    table_chroma = None
+            
+            self._collections[collection_name] = (chroma, ts_chroma, table_chroma)
             import torch
             logger.warning("Load Chroma: Max CUDA memory allocated: {} GB".format(torch.cuda.max_memory_allocated() / (1024 * 1024 * 1024)))
 
     def get_collection_documents(self, collection_name: str, doc_ids: Optional[List[str]] = None) -> List[Document]:
         """Get documents from a collection by document IDs. User should not assume that the order of the returned documents matches the order of the input IDs."""
-        chroma, _ = self._collections[collection_name]
+        chroma, _, _ = self._collections[collection_name]
         if doc_ids is None:
             chroma_docs = chroma.get()
         else:
@@ -107,15 +122,25 @@ class RAGManager:
         ]
         return documents
     
-    def create_retriever(self, k: int, collection_name: str, retriever_type: str = "chroma"):
-        """Create a specific retriever for a collection"""
+    def create_retriever(self, k: int, collection_name: str, retriever_type: str = "chroma", 
+                        table_k: int = 0):
+        """Create a specific retriever for a collection
+        
+        Args:
+            k: Number of chunks to retrieve
+            collection_name: Name of the collection
+            retriever_type: Type of retriever (currently only "chroma" is used)
+            table_k: Number of tables to retrieve (0 to disable table retrieval)
+        """
         if collection_name not in self._collections:
             raise ValueError(f"Collection {collection_name} does not exist")
             
         bm25_dir = os.path.join(self._config['persist_directory'], "bm25_index", collection_name)
 
-        chroma, ts_chroma = self._collections[collection_name]
-        retriver = EnsembleRetriever(bm25_dir, chroma, ts_chroma, k, self.embeddings, enable_expand = True)
+        chroma, ts_chroma, table_chroma = self._collections[collection_name]
+        retriver = EnsembleRetriever(bm25_dir, chroma, ts_chroma, k, self.embeddings, 
+                                    table_k=table_k, table_chroma=table_chroma,
+                                    enable_expand = True)
             
         return retriver
 

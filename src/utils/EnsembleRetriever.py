@@ -24,6 +24,8 @@ class EnsembleRetriever:
                  faiss_k: int = None,
                  bm25_k: int = None,
                  faiss_ts_k: int = None,
+                 table_k: int = None,
+                 table_chroma: Chroma = None,
                  enable_expand: bool = False,
                  ):
         super().__init__()
@@ -31,8 +33,10 @@ class EnsembleRetriever:
         self.faiss_k = faiss_k if faiss_k is not None else k
         self.bm25_k = bm25_k if bm25_k is not None else k
         self.faiss_ts_k = faiss_ts_k if faiss_ts_k is not None else k
+        self.table_k = table_k if table_k is not None else k
         self.enable_expand = enable_expand
         self.chroma = chroma
+        self.table_chroma = table_chroma
         #print(bm25_dir)
         self.bm25_retriever = BM25Retriever(bm25_dir)
         
@@ -46,6 +50,15 @@ class EnsembleRetriever:
         self.docid2idx = {doc['doc_id']: idx for idx, doc in enumerate(self.chunk_metadata)}
         self.num_chunk = len(docs['metadatas'])
         self.title_summaries = ts_docs['documents']
+        
+        if self.table_k > 0 and table_chroma is not None:
+            table_docs = table_chroma.get(include=["documents", "embeddings", "metadatas"])
+            self.table_faiss_retriever = FaissRetriever(table_docs['embeddings'], embeddings)
+            self.table_captions = table_docs['documents']
+            self.table_metadata = table_docs['metadatas']
+        else:
+            self.table_faiss_retriever = None
+            logger.warning("[EnsembleRetriever] Table retrieval is disabled.")
         
     @profiler.profile_function(name="retrieve")
     def invoke(
@@ -225,6 +238,33 @@ class EnsembleRetriever:
                 bundle_cnt += 1
             
             profiler.end("retrieve_bm25")
+
+        if self.table_k > 0 and self.table_faiss_retriever is not None:
+            profiler.start("retrieve_tables")
+            table_ids_list, table_scores_list = self.table_faiss_retriever.invoke([input], self.table_k)
+            table_ids, table_scores = table_ids_list[0], table_scores_list[0]
+            
+            for idx, score in zip(table_ids, table_scores):
+                caption = self.table_captions[idx]
+                metadata = self.table_metadata[idx]
+                content = metadata.pop('content', '')
+                
+                chunk_list.append(
+                    {
+                        "retriever": "Table",
+                        "score": float(score),
+                        "page_content": content,
+                        "metadata": {
+                            **metadata,
+                            "caption": caption,
+                            "content_type": "table"
+                        },
+                        "bundle_id": bundle_cnt
+                    }
+                )
+                bundle_cnt += 1
+            
+            profiler.end("retrieve_tables")
 
         profiler.add_metric("retrieved_chunks", len(chunk_list))
             

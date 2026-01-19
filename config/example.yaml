@@ -1,3 +1,7 @@
+# Example environment variables
+
+
+# chroma, ts_chroma, bm25_index and table_chroma are required under `persist_directory`
 persist_directory: "/root/autodl-tmp/database_20250220"
 
 embeddings_model_name: "BAAI/bge-m3"
