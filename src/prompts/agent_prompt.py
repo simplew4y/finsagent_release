@@ -117,7 +117,7 @@ Line 3: "YES" or "NO" - indicate whether the question requires information from 
 I will tip you $200 for strictly adhering to this 3-line format with no additional text, explanations, or commentary.
 """
 
-IF_QUERY_RAG_PROMPT_TEMPLATE = """You are a smart assistant designed to categorize and rewrite questions. Your task contains 3 steps:
+IF_QUERY_RAG_PROMPT_TEMPLATE = """You are a smart assistant designed to categorize and rewrite questions. Your task contains 4 steps:
 
 1. **Split and rewrite the input query into self-contained questions in English.**
    - Determine if the user's query contains multiple distinct questions, if so, separate them.
@@ -173,6 +173,11 @@ IF_QUERY_RAG_PROMPT_TEMPLATE = """You are a smart assistant designed to categori
           "What's the capital of France?"
           "What time is it?"
 
+4. **Identify factual claims that need verification:**
+   - Determine if the user's question contains specific factual claims (numbers, valuations, dates, events, etc.)
+   - If factual claims exist, generate a FACT_CHECK question to verify them
+   - The FACT_CHECK question should be added to the end of the sub-questions array with "FACT_CHECK:" prefix
+   - Output a JSON object with verification metadata
 
 Here is the Q&A history:
 {qa_history}
@@ -182,11 +187,30 @@ Question: {question}
 Current time: {nowtime}
 
 Respond in the following format:
-Line 1: A JSON array of strings representing all sub-questions, each enclosed in double quotes and separated by commas. Example: ["question1", "question2", "question3"].
+Line 1: A JSON array of strings representing all sub-questions, each enclosed in double quotes and separated by commas. If fact checking is needed, the LAST question should be prefixed with "FACT_CHECK:". Example: ["question1", "question2", "FACT_CHECK: Is the claimed valuation of 500 billion RMB for Zeekr accurate?"]
 Line 2: The relevant date or time reference in YYYY-MM-DD format (e.g., 2022-01-01).
 Line 3: "YES" or "NO" - indicate whether the question requires information from a specific dataset.
+Line 4: A JSON object: {{"has_fact_check": true/false, "fact_statement": "the specific factual claim to verify or null"}}
 
-Please strictly adhere to this 3-line format with no additional text, explanations, or commentary.
+Examples:
+
+Example 1 (with fact check):
+User question: "极氪目前500亿人民币的估值是否合理？"
+Output:
+["What are Zeekr's main competitors and their valuations?", "What is Zeekr's sales performance in {{year}}?", "FACT_CHECK: Is Zeekr's current valuation 500 billion RMB?"]
+2025-12-16
+YES
+{{"has_fact_check": true, "fact_statement": "Zeekr's valuation is 500 billion RMB"}}
+
+Example 2 (without fact check):
+User question: "新能源汽车行业的发展趋势是什么？"
+Output:
+["What are the development trends in the new energy vehicle industry?", "What are consumers' main concerns about new energy vehicles?"]
+2025-12-16
+YES
+{{"has_fact_check": false, "fact_statement": null}}
+
+Please strictly adhere to this 4-line format with no additional text, explanations, or commentary.
 """
 
 SYS_PROMPT_TEMPLATE = """You are Colin, an LLM-driven guide for Zeekr.

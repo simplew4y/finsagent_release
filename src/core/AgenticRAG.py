@@ -44,6 +44,14 @@ class AgentState(TypedDict):
     sub_queries: List[str]                   # 拆解后的子问题列表
     query_time: str                          # 查询时间（YYYY-MM-DD）
 
+    # ===== Fact Check =====
+    has_fact_check: bool                     # 是否需要事实校验
+    fact_check_query: str                    # 事实校验的子问题
+    fact_statement: str                      # 需要验证的事实陈述
+    fact_check_passed: bool                  # 事实校验是否通过
+    fact_check_issue: str                    # 事实校验失败的原因
+    fact_check_correct_info: str             # 正确的事实信息（如果有）
+
     # ===== Retrieval 阶段 =====
     sub_query_contexts: Dict[str, str]       # 每个 sub-query 对应的 RAG context
 
@@ -116,16 +124,54 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
         # 解析响应
         response_lines = response.choices[0].message.content.strip().split("\n")
 
-        if len(response_lines) < 3:
-            logger.error(f"❌ Invalid response format, expected 3 lines, got {len(response_lines)}")
+        if mode == "planning" and len(response_lines) < 3:
+            logger.error(f"❌ Invalid response format for planning mode, expected 3 lines, got {len(response_lines)}")
             # 使用默认值
             sub_queries = [question]
             query_time = datetime.now()
             need_rag = True
+            has_fact_check = False
+            fact_check_query = None
+            fact_statement = None
+        elif mode == "quick" and len(response_lines) < 4:
+            logger.error(f"❌ Invalid response format for quick mode, expected 4 lines, got {len(response_lines)}")
+            # 使用默认值
+            sub_queries = [question]
+            query_time = datetime.now()
+            need_rag = True
+            has_fact_check = False
+            fact_check_query = None
+            fact_statement = None
         else:
             sub_queries = ast.literal_eval(response_lines[0].strip())
             query_time = datetime.strptime(response_lines[1].strip(), "%Y-%m-%d")
             need_rag = "yes" in response_lines[2].strip().lower()
+
+            # 解析事实校验信息 (仅在 quick 模式)
+            if mode == "quick" and len(response_lines) >= 4:
+                try:
+                    fact_info = json.loads(response_lines[3].strip())
+                    has_fact_check = fact_info.get("has_fact_check", False)
+                    fact_statement = fact_info.get("fact_statement")
+                except json.JSONDecodeError as e:
+                    logger.error(f"❌ Failed to parse fact check info: {e}")
+                    has_fact_check = False
+                    fact_statement = None
+            else:
+                has_fact_check = False
+                fact_statement = None
+
+            # 提取事实校验问题
+            fact_check_query = None
+            regular_queries = []
+
+            for q in sub_queries:
+                if q.startswith("FACT_CHECK:"):
+                    fact_check_query = q.replace("FACT_CHECK:", "").strip()
+                else:
+                    regular_queries.append(q)
+
+            sub_queries = regular_queries
 
         # 确保 sub_queries 是列表
         if isinstance(sub_queries, str):
@@ -134,9 +180,12 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
         # Debug: 打印 planning 结果
         logger.info(f"{'▓'*80}")
         logger.info(f"✅ Planning Results:")
-        logger.info(f"   📋 Sub-Queries ({len(sub_queries)}):")
+        logger.info(f"   📋 Regular Sub-Queries ({len(sub_queries)}):")
         for i, sq in enumerate(sub_queries, 1):
             logger.info(f"      {i}. {sq}")
+        if has_fact_check and fact_check_query:
+            logger.info(f"   🔍 Fact Check Query: {fact_check_query}")
+            logger.info(f"   📌 Fact Statement: {fact_statement}")
         logger.info(f"   📅 Query Time: {query_time}")
         logger.info(f"   🔍 Need RAG: {need_rag}")
         logger.info(f"{'▓'*80}")
@@ -145,6 +194,10 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
             "need_rag": need_rag,
             "sub_queries": sub_queries,
             "query_time": query_time.strftime("%Y-%m-%d"),
+            "has_fact_check": has_fact_check,
+            "fact_check_query": fact_check_query,
+            "fact_statement": fact_statement,
+            "fact_check_passed": True,  # 默认通过
             "iteration": 0
         }
 
@@ -162,14 +215,17 @@ async def planning_node(state: AgentState) -> Dict[str, Any]:
 
 async def retrieval_node(state: AgentState) -> Dict[str, Any]:
     """
-    检索节点
-    支持并行检索多个 sub-queries
+    检索节点 - 支持事实校验和早期中断
     """
     rag = state["rag"]
+    session_manager = state["session_manager"]
 
     # 确定要检索的查询
     missing_info = state.get("missing_info", [])
     queries_to_search = missing_info if missing_info else state["sub_queries"]
+
+    has_fact_check = state.get("has_fact_check", False)
+    fact_check_query = state.get("fact_check_query")
 
     if missing_info:
         logger.info(f"补充检索缺失信息: {queries_to_search}")
@@ -178,56 +234,154 @@ async def retrieval_node(state: AgentState) -> Dict[str, Any]:
 
     query_time = datetime.strptime(state["query_time"], "%Y-%m-%d")
 
+    logger.info(f"{'='*80}")
+    logger.info(f"🔍 Retrieval Node: Starting Parallel Retrieval")
+    logger.info(f"{'='*80}")
+    logger.info(f"   Regular queries: {len(queries_to_search)}")
+    if has_fact_check and fact_check_query:
+        logger.info(f"   🔍 Fact check query: {fact_check_query}")
+
     def _retrieve_single_query(query: str):
-        """
-        单个 query 的完整检索流程
-        返回: (query, rag_context, selected_chunks, success)
-        """
+        """单个 query 的检索"""
         try:
             rag_context, selected_chunks, time_info = rag.retrieve(query, query_time)
-            return query, rag_context, selected_chunks
-
+            return query, rag_context, selected_chunks, True
         except Exception as e:
             logger.error(f"❌ Retrieval failed for query '{query}': {str(e)}", exc_info=True)
-            return query, "", []
-
-    logger.info(f"🚀 Starting parallel retrieval for {len(queries_to_search)} queries")
+            return query, "", [], False
 
     loop = asyncio.get_event_loop()
-    with ThreadPoolExecutor(max_workers=len(queries_to_search)) as executor:
-        futures = [
-            loop.run_in_executor(executor, _retrieve_single_query, query)
-            for query in queries_to_search
-        ]
 
-        results = await asyncio.gather(*futures)
+    # 如果有事实校验，先启动事实校验检索
+    if has_fact_check and fact_check_query and not missing_info:  # 仅在初次检索时进行事实校验
+        logger.info(f"🚀 Starting FACT CHECK retrieval first: {fact_check_query}")
 
+        # 启动事实校验检索
+        fact_check_future = loop.run_in_executor(None, _retrieve_single_query, fact_check_query)
+
+        # 同时启动其他检索（但保留句柄用于取消）
+        with ThreadPoolExecutor(max_workers=len(queries_to_search)) as executor:
+            regular_futures = [
+                loop.run_in_executor(executor, _retrieve_single_query, query)
+                for query in queries_to_search
+            ]
+
+            # 等待事实校验完成
+            fact_query, fact_context, fact_chunks, fact_success = await fact_check_future
+
+            # 验证事实
+            if fact_success and fact_context:
+                logger.info(f"📊 Fact check retrieved {len(fact_chunks)} chunks, validating...")
+
+                # 调用 LLM 验证事实
+                validation_prompt = f"""Please verify whether the factual claim in the user's question is correct based on the retrieved information.
+
+User's original question: {state['original_query']}
+Factual claim to verify: {state.get('fact_statement', fact_check_query)}
+
+Retrieved relevant information:
+{fact_context}
+
+Please respond in the following JSON format:
+{{
+    "is_correct": true/false,
+    "confidence": "high/medium/low",
+    "explanation": "Detailed explanation of the verification",
+    "correct_fact": "If the fact is incorrect, provide the correct information here"
+}}
+
+Requirements:
+1. Carefully compare the claimed fact with the retrieved information
+2. Only mark as incorrect if there's clear evidence of discrepancy
+3. Provide confidence level based on the clarity and completeness of the retrieved information
+4. If incorrect, provide the correct fact in a clear, concise manner
+"""
+
+                try:
+                    response = await session_manager.call_llm_async(
+                        [{"role": "user", "content": validation_prompt}],
+                        temperature=0,
+                        response_format={"type": "json_object"}
+                    )
+
+                    fact_result_text = response.choices[0].message.content.strip()
+
+                    # 清理可能的 markdown 代码块
+                    if fact_result_text.startswith("```json"):
+                        fact_result_text = fact_result_text.replace("```json", "").replace("```", "").strip()
+
+                    fact_result = json.loads(fact_result_text)
+
+                    is_correct = fact_result.get("is_correct", True)
+                    confidence = fact_result.get("confidence", "low")
+
+                    logger.info(f"{'▓'*80}")
+                    logger.info(f"✅ Fact Check Result:")
+                    logger.info(f"   Correct: {is_correct}")
+                    logger.info(f"   Confidence: {confidence}")
+                    logger.info(f"   Explanation: {fact_result.get('explanation', 'N/A')}")
+                    if not is_correct:
+                        logger.info(f"   Correct Fact: {fact_result.get('correct_fact', 'N/A')}")
+                    logger.info(f"{'▓'*80}")
+
+                    # 如果事实错误且置信度高或中，取消其他检索
+                    if not is_correct and confidence in ["high", "medium"]:
+                        logger.warning(f"⚠️ FACT CHECK FAILED - Cancelling other retrievals")
+
+                        # 取消其他任务
+                        for future in regular_futures:
+                            future.cancel()
+
+                        return {
+                            "sub_query_contexts": {},
+                            "fact_check_passed": False,
+                            "fact_check_issue": fact_result.get("explanation", "事实错误"),
+                            "fact_check_correct_info": fact_result.get("correct_fact", "")
+                        }
+
+                except Exception as e:
+                    logger.error(f"❌ Fact validation failed: {str(e)}", exc_info=True)
+
+            # 事实校验通过，等待其他检索完成
+            logger.info(f"✅ Fact check passed, continuing with other retrievals")
+            regular_results = await asyncio.gather(*regular_futures, return_exceptions=True)
+
+            # 过滤掉被取消的任务
+            regular_results = [r for r in regular_results if not isinstance(r, Exception)]
+
+    else:
+        # 没有事实校验，正常并行检索
+        with ThreadPoolExecutor(max_workers=len(queries_to_search)) as executor:
+            regular_futures = [
+                loop.run_in_executor(executor, _retrieve_single_query, query)
+                for query in queries_to_search
+            ]
+            regular_results = await asyncio.gather(*regular_futures)
+
+    # 整理结果
     sub_query_contexts = {}
+    for result in regular_results:
+        if len(result) >= 3:
+            query, rag_context, selected_chunks, success = result if len(result) == 4 else (*result, True)
+            if success:
+                sub_query_contexts[query] = rag_context
 
-    for query, rag_context, selected_chunks in results:
-        sub_query_contexts[query] = rag_context
+                logger.info(f"{'='*80}")
+                logger.info(f"🔍 Retrieved for Sub-Query: {query}")
+                logger.info(f"✅ Retrieved {len(selected_chunks)} chunks, total context length: {len(rag_context)} chars")
 
-    for query in queries_to_search:
-        result = next((r for r in results if r[0] == query), None)
-        if result is None:
-            continue
+                for i, chunk in enumerate(selected_chunks, 1):
+                    logger.info(f"📌 Chunk {i}/{len(selected_chunks)}")
+                    logger.info(f"   Date Published: {chunk['metadata'].get('date_published', 'N/A')}")
+                    logger.info(f"   Source: {chunk['metadata'].get('doc_id', 'N/A')}")
+                    logger.info(f"   Bundle ID: {chunk.get('bundle_id', 'N/A')}")
+                    logger.info(f"   Content: {chunk['page_content']}")
+                logger.info(f"{'='*80}")
 
-        _, rag_context, selected_chunks = result
-
-        logger.info(f"{'='*80}")
-        logger.info(f"🔍 Retrieved for Sub-Query: {query}")
-        logger.info(f"{'='*80}")
-        logger.info(f"✅ Retrieved {len(selected_chunks)} chunks, total context length: {len(rag_context)} chars")
-
-        for i, chunk in enumerate(selected_chunks, 1):
-            logger.info(f"📌 Chunk {i}/{len(selected_chunks)}")
-            logger.info(f"   Date Published: {chunk['metadata'].get('date_published', 'N/A')}")
-            logger.info(f"   Source: {chunk['metadata'].get('doc_id', 'N/A')}")
-            logger.info(f"   Bundle ID: {chunk.get('bundle_id', 'N/A')}")
-            logger.info(f"   Content: {chunk['page_content']}")
-            logger.info(f"{'-'*80}")
-
-    return {"sub_query_contexts": sub_query_contexts}
+    return {
+        "sub_query_contexts": sub_query_contexts,
+        "fact_check_passed": True
+    }
 
 
 async def tool_execution_node(state: AgentState) -> Dict[str, Any]:
@@ -421,6 +575,86 @@ async def synthesis_node(state: AgentState) -> Dict[str, Any]:
     }
 
 
+async def fact_confirmation_node(state: AgentState) -> Dict[str, Any]:
+    """
+    事实确认节点
+    当事实校验失败时，以自然语言询问用户确认
+    """
+    original_query = state["original_query"]
+    fact_issue = state.get("fact_check_issue", "检测到问题中的事实信息可能不准确")
+    correct_info = state.get("fact_check_correct_info", "")
+    fact_statement = state.get("fact_statement", "")
+
+    logger.warning(f"{'='*80}")
+    logger.warning(f"⚠️ FACT CHECK FAILED - Entering Confirmation Node")
+    logger.warning(f"{'='*80}")
+    logger.warning(f"Original Query: {original_query}")
+    logger.warning(f"Fact Statement: {fact_statement}")
+    logger.warning(f"Issue: {fact_issue}")
+    logger.warning(f"Correct Info: {correct_info}")
+
+    # 判断语言
+    lang = '中文' if any('\u4e00' <= char <= '\u9fff' for char in original_query) else 'English'
+
+    # 生成友好的确认消息
+    if lang == '中文':
+        if correct_info:
+            confirmation_message = f"""我在处理您的问题时，发现其中的事实信息可能存在偏差。
+
+**您的问题**：{original_query}
+
+**需要确认的信息**：{fact_statement if fact_statement else '问题中提到的事实'}
+
+**检测到的问题**：{fact_issue}
+
+**根据我检索到的信息**：{correct_info}
+
+为了给您提供准确的答案，请您确认一下问题中的信息是否有误？如需修正，请重新提问。"""
+        else:
+            confirmation_message = f"""我在处理您的问题时，发现其中的事实信息可能存在偏差。
+
+**您的问题**：{original_query}
+
+**需要确认的信息**：{fact_statement if fact_statement else '问题中提到的事实'}
+
+**检测到的问题**：{fact_issue}
+
+为了给您提供准确的答案，请您核实一下问题中的信息是否准确？如需修正，请重新提问。"""
+    else:
+        if correct_info:
+            confirmation_message = f"""I noticed a potential factual discrepancy in your question while processing it.
+
+**Your Question**: {original_query}
+
+**Information to Verify**: {fact_statement if fact_statement else 'The fact mentioned in the question'}
+
+**Issue Detected**: {fact_issue}
+
+**Based on Retrieved Information**: {correct_info}
+
+To provide you with an accurate answer, could you please confirm whether the information in your question is correct? If corrections are needed, please rephrase your question."""
+        else:
+            confirmation_message = f"""I noticed a potential factual discrepancy in your question while processing it.
+
+**Your Question**: {original_query}
+
+**Information to Verify**: {fact_statement if fact_statement else 'The fact mentioned in the question'}
+
+**Issue Detected**: {fact_issue}
+
+To provide you with an accurate answer, could you please verify the information in your question? If corrections are needed, please rephrase your question."""
+
+    logger.info(f"{'▓'*80}")
+    logger.info(f"📝 Fact Confirmation Message:")
+    logger.info(f"{confirmation_message}")
+    logger.info(f"{'▓'*80}")
+
+    return {
+        "final_answer": confirmation_message,
+        "is_complete": True
+    }
+
+
 async def validation_node(state: AgentState) -> Dict[str, Any]:
     """
     答案验证节点 (纯函数)
@@ -495,6 +729,7 @@ def build_agentic_rag_workflow() -> StateGraph:
     workflow.add_node("tool_execution", tool_execution_node)
     workflow.add_node("synthesis", synthesis_node)
     workflow.add_node("validation", validation_node)
+    workflow.add_node("fact_confirmation", fact_confirmation_node)  # 新增
 
     # ===== 设置入口点 =====
     workflow.set_entry_point("planning")
@@ -516,8 +751,26 @@ def build_agentic_rag_workflow() -> StateGraph:
         }
     )
 
-    # ===== 固定边: Retrieval → Tool Execution =====
-    workflow.add_edge("retrieval", "tool_execution")
+    # ===== 条件边 2: Retrieval 后检查事实校验 =====
+    def check_fact_validation(state: AgentState) -> str:
+        """检查事实校验是否通过"""
+        if not state.get("fact_check_passed", True):
+            logger.warning("Fact check failed, routing to fact_confirmation")
+            return "fact_confirmation"
+        else:
+            return "tool_execution"
+
+    workflow.add_conditional_edges(
+        "retrieval",
+        check_fact_validation,
+        {
+            "tool_execution": "tool_execution",
+            "fact_confirmation": "fact_confirmation"
+        }
+    )
+
+    # ===== 固定边: Fact Confirmation → END =====
+    workflow.add_edge("fact_confirmation", END)
 
     # ===== 固定边: Tool Execution → Synthesis =====
     workflow.add_edge("tool_execution", "synthesis")
