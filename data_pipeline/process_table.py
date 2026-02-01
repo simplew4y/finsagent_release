@@ -107,16 +107,15 @@ def process_table_to_html_with_claude(
                         },
                         {
                             "type": "text",
-                            "text": """请将这个表格转换为HTML格式。
+                            "text": """Please convert this table into HTML format.
 
-要求：
-1. 只输出 <table>...</table> 标签及其内容，不要包含 <!DOCTYPE>、<html>、<head>、<body> 等外层标签
-2. 保留表格的完整结构（表头、行、列）
-3. 使用 <thead> 和 <tbody> 区分表头和表体
-4. 如果有合并单元格，使用 colspan 和 rowspan 属性
-5. 保留数字的精确格式（包括千分位、小数点等）
-6. 不要添加任何 CSS 样式
-7. 只输出 HTML 代码，不要任何解释或 markdown 代码块标记""",
+Requirements:
+1. Preserve the complete structure of the table (header, rows, columns)
+2. Use `<thead>` and `<tbody>` to distinguish between the header and body of the table
+3. If there are merged cells, use `colspan` and `rowspan` attributes
+4. Preserve the exact format of numbers (including thousand separators, decimal points, etc.)
+5. Do not add any CSS styles
+6. Output only the HTML code, with no explanation and no markdown code block markers.""",
                         },
                     ],
                 }
@@ -153,34 +152,34 @@ def generate_table_summary_with_tencent(
     model: str = "deepseek-v3"
 ) -> str:
     """
-    使用腾讯云 API 生成表格摘要（自然语言文本）
+    生成表格摘要
     """
     try:
-        prompt = f"""请根据以下表格内容和上下文，生成一段描述性的表格摘要。
+        prompt = f"""Please generate a descriptive summary of the table based on the table content and surrounding context below.
 
-## 表格前的上下文文本：
-{previous_context if previous_context else "(无上下文)"}
+## Context text before the table:
+{previous_context if previous_context else "(No context)"}
 
-## 原始表格标题：
-{table_caption if table_caption else "(无标题)"}
+## Original table caption:
+{table_caption if table_caption else "(No caption)"}
 
-## 表格 HTML 内容：
+## Table HTML content:
 {html_content}
 
-请生成一段自然的描述性文字，包含：
-- 表格的标题或主题
-- 表格包含哪些主要列/字段
-- 关键数据点或数值
-- 数据的时间范围、对比维度等重要信息
+Please generate a natural descriptive text including:
+- The title or theme of the table
+- The main columns/fields included in the table
+- Key data points or notable values
+- Important information such as the time range of the data, comparison dimensions or other relevant details
 
-直接输出描述文字，不需要任何格式标记或前缀。"""
+Please output only the descriptive text, without any formatting marks or prefixes."""
 
         response = client.chat.completions.create(
             model=model,
             messages=[
                 {
                     "role": "system",
-                    "content": "你是一个专业的文档分析助手，擅长理解和总结表格内容。请用简洁准确的语言描述表格信息。"
+                    "content": "You are a professional document analysis assistant, skilled at understanding and summarizing table content. Please describe the table information in accurate language."
                 },
                 {
                     "role": "user",
