@@ -128,7 +128,7 @@ class ChatService:
 
         try:
             # 根据模式设置最大迭代次数
-            max_iterations = 2 if mode == "quick" else 2
+            max_iterations = 2 if mode == "quick" else 1
 
             # 初始化状态
             initial_state = {
