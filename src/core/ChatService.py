@@ -13,12 +13,11 @@ import threading
 from datetime import datetime, timedelta
 from typing import Dict, Tuple, List, AsyncGenerator, Any
 
-from FlagEmbedding import FlagLLMReranker
-
 from core.RAG import RAG
 from core.RAGManager import RAGManager
 from core.SessionManager import SessionManager
 from core.AgenticRAG import build_agentic_rag_workflow
+from utils.jinaReranker import JinaReranker
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +46,9 @@ class ChatService:
         logger.info("Initializing shared resources...")
 
         # Reranker
-        reranker = FlagLLMReranker(
-            config.get('rerank_model'),
-            devices='cuda',
-            use_fp16=True
+        reranker = JinaReranker(
+            api_key=config.get('rerank_model'),
+            model=config.get('rerank_model_name', 'jina-reranker-v3'),
         )
         reranker_lock = threading.Lock()
 

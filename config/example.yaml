@@ -4,17 +4,38 @@
 # chroma, ts_chroma, bm25_index and table_chroma are required under `persist_directory`
 persist_directory: "/root/autodl-tmp/database_20250220"
 
-embeddings_model_name: "BAAI/bge-m3"
+# --- Embedding (API mode) ---
+embeddings_base_url: "https://az.gptplus5.com/v1"
+embeddings_api_key: "sk-f64uwvk2LFCFIeoEygqmdfyCByb5cTS56mNj50alnHoJLwW1"
+embeddings_model_name: "text-embedding-3-large"
 
-llm_model_name: "Qwen/Qwen2___5-72B-Instruct-AWQ"
-llm_base_url: "http://127.0.0.1:8000/v1"
-llm_api_key: "EMPTY"
+# --- LLM ---
+llm_model_name: "gemini-3-pro-preview"
+llm_base_url: "https://az.gptplus5.com/v1"
+llm_api_key: "sk-f64uwvk2LFCFIeoEygqmdfyCByb5cTS56mNj50alnHoJLwW1"
 
-# rerank_model: '/root/autodl-tmp/RAG_Agent_vllm_hhl/src/train_reranker/FlagEmbedding/hyde_70/checkpoint-2500'
-rerank_model : 'BAAI/bge-reranker-v2-gemma'
+# --- Reranker (Jina AI API) ---
+rerank_model: "jina_e4927d7b86bd48bb96ec3ce361a18c44ZL9XDmwZjpi3nx9mKa4eZIq_lPo_"  # Jina API key
+rerank_model_name: "jina-reranker-v3"
 rerank_topk: 5
 
-# DEBUG, INFO, WARNING, ERROR, CRITICAL
+# --- TextIn xParse (PDF OCR) ---
+textin_app_id: "2f3e8eff07d8e8faefc61322925482e8"
+textin_secret_code: "375404e195e5bb8f1f5ab952cd2c72cb"
+textin_url: "https://api.textin.com/ai/service/v1/pdf_to_markdown"
+# textin options passed as URL params
+textin_options:
+  dpi: 144
+  parse_mode: "auto"
+  table_flavor: "html"
+  get_image: "none"
+  markdown_details: 1
+
+# --- Chunking ---
+chunk_size: 512          # target chars per chunk
+chunk_overlap: 50        # overlap between adjacent chunks
+
+# --- DEBUG, INFO, WARNING, ERROR, CRITICAL ---
 log_level: 'INFO'
 
 bearer_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJsb3R1cyBhZ2VudCB0ZXN0IiwibmFtZSI6IlNpbXBsZSBXYXkiLCJpYXQiOjE1MTYyMzkwMjJ9.L1FjNCS7G5L5KSwoMBIOWX5i7VOF2yGoq31ZdoNEpSI'

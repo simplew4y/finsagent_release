@@ -1,0 +1,33 @@
+persist_directory: "/home/user/project/FinSagent/local_run/chroma_db"
+
+# --- Embedding (API mode) ---
+embeddings_base_url: "https://az.gptplus5.com/v1"
+embeddings_api_key: "sk-f64uwvk2LFCFIeoEygqmdfyCByb5cTS56mNj50alnHoJLwW1"
+embeddings_model_name: "text-embedding-3-large"
+
+# --- TextIn xParse (PDF OCR) ---
+textin_app_id: "2f3e8eff07d8e8faefc61322925482e8"
+textin_secret_code: "375404e195e5bb8f1f5ab952cd2c72cb"
+textin_url: "https://api.textin.com/ai/service/v1/pdf_to_markdown"
+textin_options:
+  dpi: 144
+  parse_mode: "auto"
+  table_flavor: "html"
+  get_image: "none"
+  markdown_details: 1
+
+# --- Chunking ---
+chunk_size: 512
+chunk_overlap: 50
+
+# Reranker (Jina AI)
+rerank_model: "jina_e4927d7b86bd48bb96ec3ce361a18c44ZL9XDmwZjpi3nx9mKa4eZIq_lPo_"
+rerank_model_name: "jina-reranker-v3"
+rerank_topk: 5
+
+# LLM
+llm_model_name: "gemini-3-pro-preview"
+llm_base_url: "https://az.gptplus5.com/v1"
+llm_api_key: "sk-f64uwvk2LFCFIeoEygqmdfyCByb5cTS56mNj50alnHoJLwW1"
+
+log_level: "INFO"

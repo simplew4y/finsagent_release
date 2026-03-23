@@ -103,7 +103,7 @@ class RAG:
         # Reranker 评分
         pairs = [[query, chunk['page_content']] for chunk in chunks]
 
-        with self.reranker_lock, torch.no_grad():
+        with self.reranker_lock:
             reranker_scores = self.reranker.compute_score(pairs, batch_size=16)
             reranker_scores = torch.tensor(reranker_scores)
 

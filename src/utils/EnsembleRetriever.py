@@ -38,7 +38,11 @@ class EnsembleRetriever:
         self.chroma = chroma
         self.table_chroma = table_chroma
         #print(bm25_dir)
-        self.bm25_retriever = BM25Retriever(bm25_dir)
+        try:
+            self.bm25_retriever = BM25Retriever(bm25_dir)
+        except Exception as e:
+            logger.warning(f"[EnsembleRetriever] BM25 index not available ({e}), BM25 retrieval disabled.")
+            self.bm25_retriever = None
         
         docs = chroma.get(include=["metadatas", "embeddings"])
         self.faiss_retriever = FaissRetriever(docs['embeddings'], embeddings)
@@ -195,7 +199,7 @@ class EnsembleRetriever:
             
             profiler.end("retrieve_faiss_ts")
 
-        if self.bm25_k > 0:
+        if self.bm25_k > 0 and self.bm25_retriever is not None:
             profiler.start("retrieve_bm25")
             bm25_ids, bm25_scores = self.bm25_retriever.invoke(input, self.num_chunk)
             top_k_ids, top_k_scores = bm25_ids[:self.bm25_k], bm25_scores[:self.bm25_k]
@@ -283,8 +287,8 @@ class EnsembleRetriever:
             List[float]: candidate_index 对应 chunk 和 selected_indices 对应 chunks 的相似度列表。
         """
         # 将字符串转化为嵌入向量
-        embeddings = torch.stack([torch.tensor(self.embeddings.embed_query(chunk), device='cuda') for chunk in chunks])
-        
+        embeddings = torch.stack([torch.tensor(self.embeddings.embed_query(chunk), device='cpu') for chunk in chunks])
+
         # 提取 candidate_index 对应的嵌入向量
         candidate_embedding = embeddings[candidate_index].unsqueeze(0)  # 添加 batch 维度
         
@@ -310,8 +314,8 @@ class EnsembleRetriever:
         返回:
             torch.Tensor: chunks 两两之间的相似度矩阵。
         """
-        embeddings = torch.stack([torch.tensor(self.embeddings.embed_query(chunk), device='cuda') for chunk in chunks])
-        
+        embeddings = torch.stack([torch.tensor(self.embeddings.embed_query(chunk), device='cpu') for chunk in chunks])
+
         embeddings = torch.nn.functional.normalize(embeddings, dim=-1)
         
         similarity_mtx = torch.matmul(embeddings, embeddings.T)
